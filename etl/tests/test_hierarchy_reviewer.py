@@ -281,3 +281,117 @@ def test_invalid_review_arguments_are_rejected(
 
     assert _status(database) == "PROPOSED"
     assert _events(database) == []
+
+
+def test_batch_approves_all_expected_edges_and_records_events(tmp_path):
+    from psgc_etl.hierarchy.reviewer import review_hierarchy_batch
+
+    database = tmp_path / "batch-review.sqlite"
+    _database(database)
+
+    connection = sqlite3.connect(database)
+    connection.executemany(
+        """
+        INSERT INTO record_hierarchy
+        VALUES (?, '2026-Q3', 'PROPOSED')
+        """,
+        [
+            ("edge-region-province",),
+            ("edge-province-city",),
+        ],
+    )
+    connection.commit()
+    connection.close()
+
+    result = review_hierarchy_batch(
+        "2026-Q3",
+        decision="approve",
+        reviewed_by="reviewer@example.test",
+        decision_note="Reviewed against the 2026-Q3 PSA source and hierarchy audit.",
+        expected_edge_count=3,
+        database_path=database,
+    )
+
+    assert result["reviewed_edge_count"] == 3
+    assert result["review_event_count"] == 3
+
+    connection = sqlite3.connect(database)
+    statuses = connection.execute(
+        "SELECT DISTINCT review_status FROM record_hierarchy"
+    ).fetchall()
+    event_count = connection.execute(
+        "SELECT COUNT(*) FROM hierarchy_review_events"
+    ).fetchone()[0]
+    connection.close()
+
+    assert statuses == [("APPROVED",)]
+    assert event_count == 3
+    assert all(event[2] == "APPROVED" for event in _events(database))
+
+
+def test_batch_count_mismatch_changes_nothing(tmp_path):
+    from psgc_etl.hierarchy.reviewer import review_hierarchy_batch
+
+    database = tmp_path / "batch-count-mismatch.sqlite"
+    _database(database)
+
+    with pytest.raises(ValueError, match="Expected 2.*found 1"):
+        review_hierarchy_batch(
+            "2026-Q3",
+            decision="approve",
+            reviewed_by="reviewer@example.test",
+            decision_note="Batch approval.",
+            expected_edge_count=2,
+            database_path=database,
+        )
+
+    assert _status(database) == "PROPOSED"
+    assert _events(database) == []
+
+
+def test_batch_with_non_proposed_edge_changes_nothing(tmp_path):
+    from psgc_etl.hierarchy.reviewer import review_hierarchy_batch
+
+    database = tmp_path / "batch-non-proposed.sqlite"
+    _database(database)
+
+    connection = sqlite3.connect(database)
+    connection.execute(
+        "UPDATE record_hierarchy SET review_status = 'REJECTED' WHERE hierarchy_id = ?",
+        (EDGE_ID,),
+    )
+    connection.commit()
+    connection.close()
+
+    with pytest.raises(ValueError, match="every edge to be PROPOSED"):
+        review_hierarchy_batch(
+            "2026-Q3",
+            decision="approve",
+            reviewed_by="reviewer@example.test",
+            decision_note="Batch approval.",
+            expected_edge_count=1,
+            database_path=database,
+        )
+
+    assert _status(database) == "REJECTED"
+    assert _events(database) == []
+
+
+def test_published_release_cannot_receive_batch_review(tmp_path):
+    from psgc_etl.hierarchy.reviewer import review_hierarchy_batch
+
+    database = tmp_path / "batch-published.sqlite"
+    _database(database, publication_status="PUBLISHED")
+
+    with pytest.raises(ValueError, match="is published"):
+        review_hierarchy_batch(
+            "2026-Q3",
+            decision="approve",
+            reviewed_by="reviewer@example.test",
+            decision_note="Batch approval.",
+            expected_edge_count=1,
+            database_path=database,
+        )
+
+    assert _status(database) == "PROPOSED"
+    assert _events(database) == []

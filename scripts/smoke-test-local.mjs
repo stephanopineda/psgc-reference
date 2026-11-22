@@ -55,35 +55,83 @@ await check("release detail", "/v1/releases/2026-Q3", (body) => {
   assert(review?.count === 1, "Expected one review finding");
 });
 
-const unpublishedHierarchy = await fetch(
-  `${baseUrl}/v1/releases/2026-Q3/locations`,
-);
-const unpublishedBody = await unpublishedHierarchy.json();
+await check(
+  "release-scoped published regions and PSGC ordering",
+  "/v1/releases/2026-Q3/locations",
+  (body) => {
+    const codes = body.data?.map((item) => item.psgc_code) ?? [];
 
-assert(
-  unpublishedHierarchy.status === 409,
-  "Expected HTTP 409 for an unpublished hierarchy",
+    assert(codes.length === 18, "Expected 18 regions");
+    assert(body.meta?.release_id === "2026-Q3", "Incorrect release ID");
+    assert(
+      body.meta?.publication_date === "2026-09-30",
+      "Incorrect publication date",
+    );
+    assert(body.meta?.parent_code === null, "Expected region-level results");
+    assert(body.meta?.count === 18, "Incorrect region count");
+    assert(codes[0] === "0100000000", "Unexpected first PSGC code");
+    assert(codes[17] === "1900000000", "Unexpected last PSGC code");
+    assert(
+      codes.every((code, index) => index === 0 || codes[index - 1] < code),
+      "Regions are not ordered by ascending PSGC code",
+    );
+  },
 );
+
+await check("latest published locations", "/v1/locations", (body) => {
+  assert(body.meta?.release_id === "2026-Q3", "Latest endpoint selected wrong release");
+  assert(body.meta?.publication_date === "2026-09-30", "Incorrect publication date");
+  assert(body.data?.length === 18, "Expected 18 regions");
+});
+
+await check(
+  "Region IX immediate children and PSGC ordering",
+  "/v1/releases/2026-Q3/locations?parent_code=0900000000",
+  (body) => {
+    const codes = body.data?.map((item) => item.psgc_code) ?? [];
+    const expectedCodes = [
+      "0906600000",
+      "0907200000",
+      "0907300000",
+      "0908300000",
+      "0931700000",
+      "0990100000",
+    ];
+
+    assert(
+      JSON.stringify(codes) === JSON.stringify(expectedCodes),
+      "Unexpected Region IX children or PSGC-code ordering",
+    );
+    assert(body.meta?.parent_code === "0900000000", "Incorrect parent code");
+    assert(body.meta?.count === 6, "Expected six immediate children");
+  },
+);
+
+const invalidParent = await fetch(
+  `${baseUrl}/v1/releases/2026-Q3/locations?parent_code=123`,
+);
+const invalidParentBody = await invalidParent.json();
+
+assert(invalidParent.status === 400, "Expected HTTP 400 for invalid PSGC code");
 assert(
-  unpublishedBody.error?.code === "HIERARCHY_NOT_PUBLISHED",
-  "Unexpected unpublished-hierarchy error code",
+  invalidParentBody.error?.code === "INVALID_PSGC_CODE",
+  "Unexpected invalid-PSGC-code error",
 );
 passed += 1;
-console.log("PASS unpublished hierarchy protection");
+console.log("PASS invalid parent PSGC code");
 
-const latestHierarchy = await fetch(`${baseUrl}/v1/locations`);
-const latestBody = await latestHierarchy.json();
-
-assert(
-  latestHierarchy.status === 409,
-  "Expected HTTP 409 for an unpublished latest PSA hierarchy",
+const missingParent = await fetch(
+  `${baseUrl}/v1/releases/2026-Q3/locations?parent_code=9999999999`,
 );
+const missingParentBody = await missingParent.json();
+
+assert(missingParent.status === 404, "Expected HTTP 404 for nonexistent parent");
 assert(
-  latestBody.error?.code === "HIERARCHY_NOT_PUBLISHED",
-  "Latest endpoint did not enforce publication protection",
+  missingParentBody.error?.code === "LOCATION_NOT_FOUND",
+  "Unexpected missing-location error",
 );
 passed += 1;
-console.log("PASS latest PSA hierarchy publication protection");
+console.log("PASS nonexistent parent location");
 
 await check(
   "geographic levels",

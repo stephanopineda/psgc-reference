@@ -20,7 +20,10 @@ from psgc_etl.extract import (
 from psgc_etl.extract.psgc_extractor import extract_psgc_records
 from psgc_etl.hierarchy import build_hierarchy, validate_hierarchy
 from psgc_etl.hierarchy.publisher import publish_hierarchy
-from psgc_etl.hierarchy.reviewer import review_hierarchy_edge
+from psgc_etl.hierarchy.reviewer import (
+    review_hierarchy_batch,
+    review_hierarchy_edge,
+)
 from psgc_etl.hierarchy.withdrawal import withdraw_hierarchy
 from psgc_etl.load.d1_loader import (
     DEFAULT_SOURCE_DIR,
@@ -234,6 +237,38 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Explicit local Wrangler D1 SQLite file path.",
     )
+    batch_review_parser = subparsers.add_parser(
+        "review-hierarchy-batch",
+        help="Approve every proposed edge in one release atomically.",
+    )
+    batch_review_parser.add_argument(
+        "--release",
+        choices=sorted(metadata["release_id"] for metadata in RELEASES.values()),
+        required=True,
+        help="Explicit PSGC release ID.",
+    )
+    batch_review_parser.add_argument(
+        "--expected-edge-count",
+        type=int,
+        required=True,
+        help="Exact number of edges that must be proposed in the release.",
+    )
+    batch_review_parser.add_argument(
+        "--reviewed-by",
+        required=True,
+        help="Reviewer identity for every audit event.",
+    )
+    batch_review_parser.add_argument(
+        "--note",
+        required=True,
+        help="Shared decision rationale recorded for every edge.",
+    )
+    batch_review_parser.add_argument(
+        "--database-path",
+        type=Path,
+        help="Explicit local Wrangler D1 SQLite file path.",
+    )
+
     withdraw_parser = subparsers.add_parser(
         "withdraw-hierarchy",
         help="Withdraw a published hierarchy and record an audit event.",
@@ -703,6 +738,29 @@ def main(argv: Sequence[str] | None = None) -> int:
                 decision=args.decision,
                 reviewed_by=args.reviewed_by,
                 decision_note=args.note,
+                database_path=args.database_path,
+            )
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+            return 0
+
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 2
+
+    if args.command == "review-hierarchy-batch":
+        try:
+            result = review_hierarchy_batch(
+                args.release,
+                decision="approve",
+                reviewed_by=args.reviewed_by,
+                decision_note=args.note,
+                expected_edge_count=args.expected_edge_count,
                 database_path=args.database_path,
             )
             print(json.dumps(result, indent=2, ensure_ascii=False))

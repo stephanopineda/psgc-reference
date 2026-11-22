@@ -182,7 +182,7 @@ export class HierarchyRepository {
           AND v.psgc_code = vm.psgc_code
         WHERE sr.release_id = ?
           AND v.geographic_level = 'Reg'
-        ORDER BY v.name COLLATE NOCASE ASC, sr.psgc_code ASC`,
+        ORDER BY sr.psgc_code ASC`,
       )
       .bind(releaseId)
       .all<SourceRecord>();
@@ -225,7 +225,7 @@ export class HierarchyRepository {
           AND h.parent_psgc_code = ?
           AND h.relationship_type = 'PARENT_OF'
           AND h.review_status = 'APPROVED'
-        ORDER BY v.name COLLATE NOCASE ASC, sr.psgc_code ASC`,
+        ORDER BY sr.psgc_code ASC`,
       )
       .bind(releaseId, parentCode)
       .all<SourceRecord>();
