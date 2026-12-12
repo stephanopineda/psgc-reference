@@ -492,34 +492,22 @@ At minimum, report:
 A report must distinguish source record counts from normalized, resolved,
 excluded, and published record counts.
 
-## 12. Implementation boundaries
+## 12. Implementation boundaries and package layout
 
-The initial implementation should use:
+The implemented ETL (`etl/psgc_etl/`) uses Python 3.12, OpenPyXL, Pandas, Pytest, Ruff, and SQLite/D1:
 
-- Python 3.12 within the supported project environment.
-- Pandas and OpenPyXL for workbook processing where appropriate.
-- Pytest for tests.
-- Ruff for linting.
-- SQLite-compatible schema and migrations for local development and D1
-  compatibility.
+| Module | Responsibility |
+|---|---|
+| `etl/psgc_etl/cli.py` | CLI entrypoint (`psgc-etl`) for `inspect`, `load-d1`, `build-hierarchy`, `load-hierarchy-d1`, `review-hierarchy`, `review-hierarchy-batch`, `publish-hierarchy`, `withdraw-hierarchy`, and `compare-releases`. |
+| `etl/psgc_etl/extract/workbook_profiler.py` | Read-only workbook structure, sheet inventory, and column statistics profiler (`PROFILE_VERSION = "1.0"`). |
+| `etl/psgc_etl/extract/psgc_extractor.py` | Dual-pass workbook extractor (`data_only=False` and `data_only=True`) supporting `psa-legacy-2024-2025` and `psa-2026-dof-074-2024` header profiles (`EXTRACTION_PROFILE_VERSION = "2.0"`). |
+| `etl/psgc_etl/transform/normalizer.py` | Loss-conscious normalizer (`NORMALIZATION_PROFILE_VERSION = "1.2"`) preserving raw values and recording normalization events. |
+| `etl/psgc_etl/transform/source_adapters.py` | Narrowly scoped adapter for documented source anomalies (e.g., `#N/A` population in `2026-Q3` for `0990100000`). |
+| `etl/psgc_etl/validate/rules.py` & `validator.py` | Deterministic validation ruleset (`PSGC001`–`PSGC011`, `VALIDATION_RULESET_VERSION = "1.1"`). |
+| `etl/psgc_etl/compare/release_comparator.py` | Consecutive release comparator by exact 10-digit PSGC code, reference-basis comparability checks, correspondence-code candidate groups, and hierarchy edge diffs. |
+| `etl/psgc_etl/hierarchy/` | Hierarchy candidate builder (`builder.py`), independent validator (`validator.py`), single/batch reviewer (`reviewer.py`), publisher (`publisher.py`), and withdrawal (`withdrawal.py`). |
+| `etl/psgc_etl/load/d1_loader.py` | Transactional SQLite/D1 loader storing narrowed `source_records`, content-addressable `source_record_versions` + `source_record_version_memberships`, `validation_findings`, `record_hierarchy`, and `release_audit_log`. |
 
-The ETL must remain independent of the API runtime and must not require an
-AI provider, network access, or cloud service to process approved source
-artifacts.
+The ETL remains independent of the API runtime and requires no AI provider, network access, or cloud service to process source workbooks.
 
-The API and database implementation details are governed by their respective
-architecture and schema documents.
-
-## 13. Open implementation decisions
-
-The following must be settled during implementation:
-
-- Exact import-run and source-artifact schema.
-- Finding and review-decision schema.
-- Rule registry format and versioning strategy.
-- Workbook profile discovery and selection.
-- Exclusion granularity and published projection behavior.
-- Report formats and retention.
-- Maintainer authentication and authorization for any future review UI.
-- Database transaction and retry strategy.
-- Public data-quality report format.
+See [`docs/database-schema.md`](database-schema.md) for the complete SQLite/D1 schema.

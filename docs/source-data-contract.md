@@ -1,7 +1,7 @@
 # PSGC Source Data Contract
 
-**Contract version:** 0.1.0
-**Status:** Initial design
+**Contract version:** 0.2.0
+**Status:** Implemented (`psa-legacy-2024-2025` and `psa-2026-dof-074-2024` profiles)
 **Source authority:** Philippine Statistics Authority (PSA)
 **Primary source:** PSA Philippine Standard Geographic Code (PSGC) publication workbooks
 
@@ -35,24 +35,43 @@ The ETL must not assume that all releases use identical names for supplementary 
 
 The `PSGC` worksheet is the authoritative source for the individual geographic records being imported.
 
-### 2.2 Expected columns
+### 2.2 Expected columns and source profiles
 
 The currently inspected PSA workbooks contain 11 columns, including one
-blank-header column.
+blank-header column. Two explicit source header profiles are supported in
+`etl/psgc_etl/extract/psgc_extractor.py` (`EXTRACTION_PROFILE_VERSION = "2.0"`):
+
+#### Profile 1: `psa-legacy-2024-2025` (`2024-Q1`, `2024-Q4`, `2025-Q1`)
 
 | Position | Source header | Internal field | Requirement |
 |---:|---|---|---|
-| 1 | 10-digit PSGC | `psgc_code` | Required |
-| 2 | Name | `name` | Required |
-| 3 | Correspondence Code | `correspondence_code` | Nullable |
-| 4 | Geographic Level | `geographic_level` | Nullable |
-| 5 | Old names | `old_names` | Nullable |
-| 6 | City Class | `city_class` | Nullable |
-| 7 | Income Classification | `income_classification` | Nullable |
-| 8 | Urban / Rural (based on 2020 CPH) | `urban_rural` | Nullable |
-| 9 | 2020 Population | `population` | Nullable |
-| 10 | Blank header | `population_annotation` | Nullable |
-| 11 | Status | `source_status_value` | Nullable |
+| 1 | `10-digit PSGC` | `psgc_code` | Required |
+| 2 | `Name` | `name` | Required |
+| 3 | `Correspondence Code` | `correspondence_code` | Nullable |
+| 4 | `Geographic Level` | `geographic_level` | Nullable |
+| 5 | `Old names` | `old_names` | Nullable |
+| 6 | `City Class` | `city_class` | Nullable |
+| 7 | `Income Classification` | `income_classification` | Nullable |
+| 8 | `Urban / Rural (based on 2020 CPH)` | `urban_rural` | Nullable |
+| 9 | `2020 Population` | `population` | Nullable |
+| 10 | Blank header (`None`) | `population_annotation` | Nullable |
+| 11 | `Status` | `source_status_value` | Nullable |
+
+#### Profile 2: `psa-2026-dof-074-2024` (`2026-Q3`)
+
+| Position | Source header | Internal field | Requirement |
+|---:|---|---|---|
+| 1 | `10-digit PSGC` | `psgc_code` | Required |
+| 2 | `Name` | `name` | Required |
+| 3 | `Correspondence Code` | `correspondence_code` | Nullable |
+| 4 | `Geographic Level` | `geographic_level` | Nullable |
+| 5 | `Old names` | `old_names` | Nullable |
+| 6 | `City Class` | `city_class` | Nullable |
+| 7 | `Income Classification (DOF DO No. 074.2024)` | `income_classification` | Nullable |
+| 8 | `Urban / Rural (based on 2024 CPH)` | `urban_rural` | Nullable |
+| 9 | `2024 Population` | `population` | Nullable |
+| 10 | Blank header (`None`) | `population_annotation` | Nullable |
+| 11 | `Status` | `source_status_value` | Nullable |
 
 Header comparison may normalize line breaks and surrounding whitespace, but
 must not silently accept missing, reordered, or unexpected columns.
@@ -104,7 +123,8 @@ The population and urban/rural reference years describe the underlying
 statistical data. They are distinct from the PSA publication date.
 
 For the inspected 1Q 2024, 4Q 2024, and 1Q 2025 workbooks, both fields
-refer to 2020.
+refer to 2020. For the 3Q 2026 workbook, both fields refer to 2024, and
+the income classification header specifies `DOF DO No. 074.2024`.
 
 The applicable source notes and methodology references must also be retained.
 A reference year alone does not fully describe the methodology used to
@@ -112,11 +132,12 @@ produce a classification.
 
 Known source publications:
 
-| Publication | Publication date | Population reference year | Urban/rural reference year |
-|---|---|---:|---:|
-| PSGC 1Q 2024 | 2024-03-31 | 2020 | 2020 |
-| PSGC 4Q 2024 | 2024-12-31 | 2020 | 2020 |
-| PSGC 1Q 2025 | 2025-03-31 | 2020 | 2020 |
+| Release ID | Publication | Publication date | Source profile | Population ref year | Urban/rural ref year | Income basis |
+|---|---|---|---|---:|---:|---|
+| `2024-Q1` | PSGC 1Q 2024 | `2024-03-31` | `psa-legacy-2024-2025` | 2020 | 2020 | `NULL` |
+| `2024-Q4` | PSGC 4Q 2024 | `2024-12-31` | `psa-legacy-2024-2025` | 2020 | 2020 | `NULL` |
+| `2025-Q1` | PSGC 1Q 2025 | `2025-03-31` | `psa-legacy-2024-2025` | 2020 | 2020 | `NULL` |
+| `2026-Q3` | PSGC 3Q 2026 | `2026-09-30` | `psa-2026-dof-074-2024` | 2024 | 2024 | `DOF DO No. 074.2024` |
 
 The publication date must come from the source metadata, not from the
 filename or file modification timestamp when the metadata is available.
@@ -380,8 +401,26 @@ For formula cells:
 The formula expression and cached result are source evidence. The normalized
 `population` value must remain traceable to both.
 
-A cached formula result represents the value saved by the workbook. The ETL
+The cached formula result represents the value saved by the workbook. The ETL
 must not claim that it independently verified the spreadsheet calculation.
+
+#### Documented source anomaly: Excel `#N/A` in `2026-Q3`
+
+In the `2026-Q3` (`psa-2026-dof-074-2024`) workbook, the unclassified grouping
+record `0990100000` (`City of Isabela (Not a Province)`) contains an Excel
+error cell (`cell_data_type = 'e'`, `raw_value = '#N/A'`) in the `population`
+column. In `2024-Q1`, `2024-Q4`, and `2025-Q1`, this record's population cell
+is blank.
+
+An explicit, narrowly scoped source adapter (`etl/psgc_etl/transform/source_adapters.py`)
+normalizes this specific cell to `None` with:
+
+- `normalization_action = 'KNOWN_SOURCE_ERROR_AS_MISSING'`
+- `normalization_status = 'REVIEW'`
+- validation rule `PSGC011` (`REVIEW`)
+
+The raw `#N/A` value and cell data type (`e`) remain preserved in `source_values_json`
+and `normalization_events_json`.
 
 ### 5.10 Population annotation
 
@@ -508,28 +547,21 @@ Use these severity levels:
 | `WARNING` | The source condition is valid but deserves attention |
 | `REVIEW` | A human decision or authoritative evidence is needed |
 
-Initial validation rules:
+Implemented validation rules (`VALIDATION_RULESET_VERSION = "1.1"`, defined in `etl/psgc_etl/validate/rules.py`):
 
-| Condition | Severity |
-|---|---|
-| Missing PSGC code | ERROR |
-| Invalid PSGC code format | ERROR |
-| Duplicate PSGC code within a release | ERROR |
-| Missing name | ERROR |
-| Invalid population representation | ERROR |
-| Unexpected worksheet structure | ERROR |
-| Non-empty source column without an approved mapping | REVIEW |
-| Duplicate correspondence code | REVIEW |
-| Unknown geographic level | REVIEW |
-| Unknown city class | REVIEW |
-| Unknown income classification | REVIEW |
-| Unresolved parent relationship | REVIEW |
-| Unexpected change in release record counts | REVIEW |
-| Numeric PSGC stored in an Excel numeric cell | WARNING |
-| Numeric correspondence code stored in an Excel numeric cell | WARNING |
-| Population formula without a usable cached result | REVIEW |
-| Invalid cached population formula result | ERROR |
-| Unresolved numbered population annotation reference | REVIEW |
+| Rule ID | Condition | Severity |
+|---|---|---|
+| `PSGC001` | Missing required PSGC code | `ERROR` |
+| `PSGC002` | PSGC code does not match the selected release format | `ERROR` |
+| `PSGC003` | Duplicate PSGC code within the release | `ERROR` |
+| `PSGC004` | Missing required geographic name | `ERROR` |
+| `PSGC005` | Population contains an unsupported source representation | `ERROR` |
+| `PSGC006` | Population formula has no usable cached result | `REVIEW` |
+| `PSGC007` | Duplicate correspondence code within the release | `REVIEW` |
+| `PSGC008` | Unrecognized geographic level | `REVIEW` |
+| `PSGC009` | PSGC code is stored in an Excel numeric cell | `WARNING` |
+| `PSGC010` | Correspondence code is stored in an Excel numeric cell | `WARNING` |
+| `PSGC011` | A documented source-specific exception was applied to population | `REVIEW` |
 
 Validation must not silently repair source data.
 
@@ -671,7 +703,7 @@ These fixtures must verify that source preservation, validation, and normalizati
 
 ## 12. Known limitations and future review
 
-This contract is based on the inspected 1Q 2024, 4Q 2024, and 1Q 2025 PSA workbooks.
+This contract is based on the inspected 1Q 2024, 4Q 2024, 1Q 2025, and 3Q 2026 PSA workbooks.
 
 It does not claim that every future or historical PSA publication has an identical structure.
 

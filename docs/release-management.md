@@ -293,17 +293,15 @@ The initial maintainer workflow is:
 13. Publish the approved release explicitly.
 14. Publish release notes and the data-quality report.
 
-## 14. Open implementation decisions
+## 14. Implemented hierarchy publication lifecycle
 
-The following must be settled during implementation:
+The hierarchy review, publication, and withdrawal lifecycle is implemented in `etl/psgc_etl/hierarchy/` and enforced at request time by `api/src/repositories/d1/hierarchyRepository.ts`:
 
-- Exact release and import-run database schema.
-- Whether approval and publication are separate commands or separate
-  operations in one CLI.
-- Current-release pointer implementation.
-- Historical release retention policy.
-- Withdrawal policy and public API behavior.
-- Public release-note and quality-report formats.
-- Maintainer authorization for local and future hosted workflows.
-- Atomic publication strategy for the selected database.
-- Whether signed release manifests are warranted.
+1. **Import & hierarchy generation:** `psgc-etl load-d1` imports releases (`status = 'IMPORTED'`) and `psgc-etl load-hierarchy-d1` populates `record_hierarchy` with `review_status = 'PROPOSED'`.
+2. **Auditable edge review:** `psgc-etl review-hierarchy` (single edge) and `psgc-etl review-hierarchy-batch` (full release) transition edges from `PROPOSED` to `APPROVED` (or `REJECTED`) while recording immutable rows in `hierarchy_review_events` (migration `0006`).
+3. **Explicit hierarchy publication:** `psgc-etl publish-hierarchy` runs `validate_hierarchy` inside a `BEGIN IMMEDIATE` transaction, writes `publication_status = 'PUBLISHED'`, `record_count`, `approved_edge_count`, `published_at`, and `publication_reference` to `hierarchy_publications` (migration `0005`), and logs `HIERARCHY_PUBLISHED` in `release_audit_log`.
+4. **Explicit withdrawal:** `psgc-etl withdraw-hierarchy` sets `hierarchy_publications.publication_status = 'WITHDRAWN'` and logs `HIERARCHY_WITHDRAWN` in `release_audit_log`.
+5. **Immutable audit trails:** Both `hierarchy_review_events` and `release_audit_log` are protected by SQLite `BEFORE UPDATE` and `BEFORE DELETE` triggers (migrations `0006` and `0007`).
+6. **API release selection:**
+   - Record endpoints (`/v1/records`, `/v1/records/{psgcCode}`, `/v1/geographic-levels`) require an explicit `release_id` query parameter.
+   - Location hierarchy endpoints offer both release-scoped (`/v1/releases/{releaseId}/locations`) and latest-release (`/v1/locations`, ordered by `publication_date DESC, release_id DESC`) routes. Both require `hierarchy_publications.publication_status = 'PUBLISHED'` and pass live database integrity checks (`HierarchyRepository.assertPublished`).

@@ -433,15 +433,8 @@ Automated tests must cover at least:
 
 Tests must verify that unresolved cases are not silently converted into approved matches or invented lifecycle events.
 
-## 13. Open implementation decisions
+## 13. Current implementation status
 
-The following details must be finalized during schema and implementation design:
-
-- Internal identifier format (`UUID` or another opaque identifier).
-- Exact database representation of source records, entity versions, candidates, decisions, evidence, and entity relationships.
-- Exact compatibility rules for geographic-level changes.
-- Approved authoritative evidence sources and document-reference format.
-- Whether identity review is performed entirely before loading or can be completed through a separate administrative workflow.
-- Release publication behavior for records with non-blocking unresolved identity cases.
-
-These implementation decisions must preserve the identity and auditability principles defined in this contract.
+1. **Candidate generation (`compare-releases`):** Implemented in `etl/psgc_etl/compare/release_comparator.py`. Consecutive releases (`2024-Q1 -> 2024-Q4`, `2024-Q4 -> 2025-Q1`, `2025-Q1 -> 2026-Q3`) are compared by exact 10-digit PSGC code, reference-basis comparability (`population_reference_year`, `urban_rural_reference_year`, `income_classification_basis`), correspondence-code candidate groups (`ONE_TO_ONE` vs `AMBIGUOUS` with `review_status = 'REVIEW_REQUIRED'`), and hierarchy parent edges.
+2. **Database schema (`entity_assignments`):** Created in `migrations/0001_initial.sql` with `assignment_status IN ('ASSIGNED_EXISTING_ENTITY', 'ASSIGNED_NEW_ENTITY', 'UNRESOLVED')` and cardinality constraints.
+3. **Future work:** Populating `entity_assignments` and entity split/merger relationship tables via a CLI review workflow remains future work.

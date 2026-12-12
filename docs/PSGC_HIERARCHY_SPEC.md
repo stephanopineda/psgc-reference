@@ -1,6 +1,6 @@
 # PSGC Hierarchy Specification
 
-**Status:** Implemented — candidate hierarchy generated and validated; relationship review and approval pending
+**Status:** Implemented — hierarchy candidate generation, independent validation, auditable review (`review-hierarchy` / `review-hierarchy-batch`), publication (`publish-hierarchy` / `withdraw-hierarchy`), and API serving (`/v1/releases/{releaseId}/locations` and `/v1/locations`) are complete.
 **Scope:** Release-specific administrative and geographic parent-child relationships
 
 ## 1. Purpose
@@ -245,53 +245,50 @@ Validation output must distinguish:
 
 An unresolved or ambiguous record must not be assigned an arbitrary parent.
 
-## 8. Review and approval
+## 8. Review, approval, publication, and withdrawal
 
-All generated relationships begin as `PROPOSED`.
+All generated relationships begin as `PROPOSED` in `record_hierarchy`.
 
-A relationship may become `APPROVED` only after:
+A relationship may become `APPROVED` or `REJECTED` through the auditable review workflow (`etl/psgc_etl/hierarchy/reviewer.py`):
 
-- its parent and child records are verified;
-- the relationship satisfies the documented rules;
-- release-specific exceptions have been considered;
-- the validation report has no unexplained errors affecting that edge.
+- **Single-edge review (`psgc-etl review-hierarchy`):** Updates one `PROPOSED` edge to `APPROVED` or `REJECTED` and inserts an immutable audit row into `hierarchy_review_events` (`event_id`, `hierarchy_id`, `previous_status`, `new_status`, `reviewed_by`, `reviewed_at`, `decision_note`).
+- **Batch review (`psgc-etl review-hierarchy-batch`):** Atomically approves all `PROPOSED` edges in a release after verifying `--expected-edge-count` and ensuring no edges are already in a non-`PROPOSED` state. Inserts one `hierarchy_review_events` row per edge.
+- **Immutability:** SQLite triggers (`hierarchy_review_events_no_update` and `hierarchy_review_events_no_delete`) prevent modification or deletion of review audit events. Review changes are rejected while a release's hierarchy is `PUBLISHED`.
 
-Rejected candidates must remain distinguishable from approved relationships.
+### 8.1 Hierarchy publication (`psgc-etl publish-hierarchy`)
 
-## 9. API implications
+Approving edges does not automatically expose them on the API. An operator must run `psgc-etl publish-hierarchy --release <id> --published-by <actor> --publication-reference <ref>` (`etl/psgc_etl/hierarchy/publisher.py`):
 
-The eventual location API should expose the approved hierarchy, not raw
-prefix-derived candidates.
+1. Runs under `BEGIN IMMEDIATE` to prevent concurrent writes.
+2. Verifies every `source_records` row in the release has a valid `source_record_version_memberships` entry.
+3. Re-runs `validate_hierarchy` against the release's source records and `APPROVED` edges in `record_hierarchy`.
+4. Upserts `hierarchy_publications` with `publication_status = 'PUBLISHED'`, `record_count`, `approved_edge_count`, `published_at`, and `publication_reference`.
+5. Appends an immutable `HIERARCHY_PUBLISHED` entry to `release_audit_log`.
 
-The API should support:
+### 8.2 Hierarchy withdrawal (`psgc-etl withdraw-hierarchy`)
 
-- listing top-level regions for a selected release;
-- listing immediate children of a location;
-- retrieving one location;
-- retrieving its ancestor path;
-- searching locations within a release.
+To unpublish a hierarchy (`etl/psgc_etl/hierarchy/withdrawal.py`), run `psgc-etl withdraw-hierarchy --release <id> --withdrawn-by <actor> --reason <text>`, which sets `hierarchy_publications.publication_status = 'WITHDRAWN'` and appends an immutable `HIERARCHY_WITHDRAWN` entry to `release_audit_log`.
 
-A location's `has_children` value describes its structural position.
-It must not imply that the location is or is not selectable by every
-consuming application.
+## 9. API behavior (`locations` endpoints)
 
-Consumers may choose their own permitted selection levels.
+The location API (`api/src/routes/locations.ts` and `api/src/repositories/d1/hierarchyRepository.ts`) exposes only published, approved hierarchies:
 
-The `latest` API must resolve only to a release explicitly designated as
-the official current release. It must not automatically select the newest
-imported release.
+- `GET /v1/releases/{releaseId}/locations` — Lists top-level regions (`geographic_level = 'Reg'`) when `parent_code` is omitted, or immediate `APPROVED` children when `?parent_code=<10-digit>` is supplied, ordered by `psgc_code ASC`.
+- `GET /v1/locations` — Resolves the latest imported PSA release ordered by `publication_date DESC, release_id DESC` and serves its regions or immediate children. Does not fall back to an older release if the latest release's hierarchy is unpublished.
 
-## 10. Implementation sequence
+Every request runs `HierarchyRepository.assertPublished(releaseId)`:
+- Returns `409 HIERARCHY_NOT_PUBLISHED` if `hierarchy_publications` is missing or not `PUBLISHED`.
+- Returns `503 HIERARCHY_PUBLICATION_INTEGRITY_ERROR` if live database counts (`source_records`, `APPROVED` edges, `Reg` count, or records without valid parent counts) diverge from the published snapshot.
 
-1. Implement a pure Python hierarchy candidate builder.
-2. Generate proposed edges independently for all four imported releases.
-3. Produce concise validation summaries.
-4. Investigate unresolved and ambiguous records.
-5. Add regression tests for Manila, NCR, HUC/ICC, Isabela, and SGA.
-6. Review the generated hierarchy before approving any edges.
-7. Implement API endpoints over approved hierarchy records.
-8. Expose a `latest` alias only after an official release is explicitly
-   activated.
+## 10. Completed implementation sequence
+
+1. Implemented pure Python hierarchy candidate builder (`etl/psgc_etl/hierarchy/builder.py`).
+2. Implemented independent structural and expected-parent-code validator (`etl/psgc_etl/hierarchy/validator.py`).
+3. Generated and validated proposed edges for all four releases (`2024-Q1`, `2024-Q4`, `2025-Q1`, `2026-Q3`).
+4. Added regression tests for Manila, NCR, HUC/ICC, Isabela, and SGA.
+5. Implemented single-edge and atomic batch review (`etl/psgc_etl/hierarchy/reviewer.py`) with immutable `hierarchy_review_events`.
+6. Implemented transactional publication and withdrawal (`etl/psgc_etl/hierarchy/publisher.py`, `withdrawal.py`) with immutable `release_audit_log` events.
+7. Implemented `/v1/releases/{releaseId}/locations` and `/v1/locations` API endpoints with runtime integrity checks.
 
 ## 11. Evidence and limitations
 
