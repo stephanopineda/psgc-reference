@@ -63,8 +63,6 @@ def _connection():
             population INTEGER,
             population_annotation TEXT,
             source_status_value TEXT,
-            source_values_json TEXT NOT NULL,
-            normalization_events_json TEXT NOT NULL,
             UNIQUE (version_id, psgc_code)
         );
 
@@ -114,8 +112,6 @@ def test_version_id_is_deterministic():
         "population": None,
         "population_annotation": None,
         "source_status_value": None,
-        "source_values_json": "{}",
-        "normalization_events_json": "{}",
     }
 
     assert _version_id(record) == _version_id(record)
@@ -220,4 +216,67 @@ def test_conflicting_existing_version_payload_is_rejected():
     ):
         _insert_records(connection, "2026-Q3", normalized)
 
+    connection.close()
+
+
+def test_rebuild_location_spans_merges_unchanged_consecutive_releases():
+    from psgc_etl.load.d1_loader import rebuild_location_spans
+
+    connection = _connection()
+    connection.executescript(
+        """
+        CREATE TABLE releases (
+            release_id TEXT PRIMARY KEY,
+            publication_date TEXT NOT NULL,
+            release_seq INTEGER
+        );
+        CREATE TABLE record_hierarchy (
+            release_id TEXT NOT NULL,
+            parent_psgc_code TEXT NOT NULL,
+            child_psgc_code TEXT NOT NULL,
+            relationship_type TEXT NOT NULL,
+            review_status TEXT NOT NULL
+        );
+        CREATE TABLE location_spans (
+            span_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            psgc_code TEXT NOT NULL,
+            parent_psgc_code TEXT,
+            from_seq INTEGER NOT NULL,
+            to_seq INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            correspondence_code TEXT,
+            geographic_level TEXT,
+            old_names TEXT,
+            city_class TEXT,
+            income_classification TEXT,
+            urban_rural TEXT,
+            population INTEGER,
+            population_annotation TEXT,
+            source_status_value TEXT
+        );
+        INSERT INTO releases (release_id, publication_date) VALUES
+            ('2024-Q1', '2024-03-31'),
+            ('2024-Q4', '2024-12-31'),
+            ('2026-Q3', '2026-09-30');
+        """
+    )
+
+    _insert_records(connection, "2024-Q1", _normalized(_record(population=100)))
+    _insert_records(connection, "2024-Q4", _normalized(_record(population=100)))
+    _insert_records(connection, "2026-Q3", _normalized(_record(population=200)))
+
+    span_count = rebuild_location_spans(connection)
+    assert span_count == 2
+
+    spans = connection.execute(
+        """
+        SELECT psgc_code, from_seq, to_seq, population
+        FROM location_spans
+        ORDER BY from_seq
+        """
+    ).fetchall()
+    assert spans == [
+        ("0990100000", 1, 2, 100),
+        ("0990100000", 3, 3, 200),
+    ]
     connection.close()

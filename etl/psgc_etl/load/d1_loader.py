@@ -92,8 +92,6 @@ def _version_id(record: dict[str, Any]) -> str:
         "population": record["population"],
         "population_annotation": record["population_annotation"],
         "source_status_value": record["source_status_value"],
-        "source_values_json": record["source_values_json"],
-        "normalization_events_json": record["normalization_events_json"],
     }
 
     canonical = json.dumps(
@@ -196,6 +194,159 @@ def _finding_id(release_id: str, finding: dict[str, Any]) -> str:
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
 
+def _resequence_releases(connection: sqlite3.Connection) -> None:
+    """Assign chronological 1-based release_seq when the column exists."""
+    columns = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(releases)").fetchall()
+    }
+    if "release_seq" not in columns:
+        return
+
+    connection.execute("UPDATE releases SET release_seq = NULL")
+    rows = connection.execute(
+        """
+        SELECT release_id
+        FROM releases
+        ORDER BY publication_date ASC, release_id ASC
+        """
+    ).fetchall()
+    for seq, row in enumerate(rows, start=1):
+        connection.execute(
+            "UPDATE releases SET release_seq = ? WHERE release_id = ?",
+            (seq, row[0]),
+        )
+
+
+def rebuild_location_spans(connection: sqlite3.Connection) -> int:
+    """Rebuild temporal location_spans across all releases if table exists."""
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if "location_spans" not in tables:
+        return 0
+
+    _resequence_releases(connection)
+
+    releases = connection.execute(
+        """
+        SELECT release_id, release_seq
+        FROM releases
+        ORDER BY release_seq ASC
+        """
+    ).fetchall()
+
+    by_code: dict[str, list[tuple[int, tuple[Any, ...]]]] = {}
+
+    for rel_row in releases:
+        rel_id = rel_row[0]
+        seq = rel_row[1]
+
+        # Prefer APPROVED edges if any exist for this release, otherwise PROPOSED
+        approved_count = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM record_hierarchy
+            WHERE release_id = ?
+              AND relationship_type = 'PARENT_OF'
+              AND review_status = 'APPROVED'
+            """,
+            (rel_id,),
+        ).fetchone()[0]
+
+        status_filter = "APPROVED" if approved_count > 0 else "PROPOSED"
+        hier = dict(
+            connection.execute(
+                """
+                SELECT child_psgc_code, parent_psgc_code
+                FROM record_hierarchy
+                WHERE release_id = ?
+                  AND relationship_type = 'PARENT_OF'
+                  AND review_status = ?
+                """,
+                (rel_id, status_filter),
+            ).fetchall()
+        )
+
+        records = connection.execute(
+            """
+            SELECT
+                vm.psgc_code,
+                v.name,
+                v.correspondence_code,
+                v.geographic_level,
+                v.old_names,
+                v.city_class,
+                v.income_classification,
+                v.urban_rural,
+                v.population,
+                v.population_annotation,
+                v.source_status_value
+            FROM source_record_version_memberships AS vm
+            INNER JOIN source_record_versions AS v
+                ON v.version_id = vm.version_id
+                AND v.psgc_code = vm.psgc_code
+            WHERE vm.release_id = ?
+            """,
+            (rel_id,),
+        ).fetchall()
+
+        for rec in records:
+            code = rec[0]
+            parent = hier.get(code)
+            payload = (parent, *rec[1:])
+            by_code.setdefault(code, []).append((seq, payload))
+
+    spans = []
+    for code, seq_list in sorted(by_code.items()):
+        cur_from = None
+        cur_to = None
+        cur_payload = None
+        for seq, payload in seq_list:
+            if cur_payload == payload and cur_to is not None and seq == cur_to + 1:
+                cur_to = seq
+            else:
+                if cur_payload is not None:
+                    spans.append(
+                        (code, cur_payload[0], cur_from, cur_to, *cur_payload[1:])
+                    )
+                cur_from = seq
+                cur_to = seq
+                cur_payload = payload
+        if cur_payload is not None:
+            spans.append(
+                (code, cur_payload[0], cur_from, cur_to, *cur_payload[1:])
+            )
+
+    connection.execute("DELETE FROM location_spans")
+    connection.executemany(
+        """
+        INSERT INTO location_spans (
+            psgc_code,
+            parent_psgc_code,
+            from_seq,
+            to_seq,
+            name,
+            correspondence_code,
+            geographic_level,
+            old_names,
+            city_class,
+            income_classification,
+            urban_rural,
+            population,
+            population_annotation,
+            source_status_value
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        spans,
+    )
+    return len(spans)
+
+
 def _insert_release(
     connection: sqlite3.Connection,
     *,
@@ -251,6 +402,7 @@ def _insert_release(
             imported_at,
         ),
     )
+    _resequence_releases(connection)
 
 
 def _insert_records(
@@ -281,11 +433,9 @@ def _insert_records(
             urban_rural,
             population,
             population_annotation,
-            source_status_value,
-            source_values_json,
-            normalization_events_json
+            source_status_value
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
 
     membership_sql = """
@@ -329,16 +479,7 @@ def _insert_records(
                 f"Cannot import {psgc_code}: population is not an integer."
             )
 
-        source_values_json = _json(_source_values(record))
-        normalization_events_json = _json(_normalization_events(record))
-
-        version_record = {
-            **values,
-            "source_values_json": source_values_json,
-            "normalization_events_json": normalization_events_json,
-        }
-
-        version_id = _version_id(version_record)
+        version_id = _version_id(values)
 
         source_record_rows.append(
             (
@@ -363,8 +504,6 @@ def _insert_records(
             population,
             values["population_annotation"],
             values["source_status_value"],
-            source_values_json,
-            normalization_events_json,
         )
 
         membership_rows.append(
@@ -392,8 +531,6 @@ def _insert_records(
         "population",
         "population_annotation",
         "source_status_value",
-        "source_values_json",
-        "normalization_events_json",
     )
 
     for start in range(0, len(expected_versions), 500):
@@ -936,6 +1073,7 @@ def load_hierarchies(
                     release_id,
                     hierarchy["edges"],
                 )
+                rebuild_location_spans(connection)
 
                 connection.commit()
 

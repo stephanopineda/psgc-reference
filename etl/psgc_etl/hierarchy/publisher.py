@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from psgc_etl.hierarchy.validator import validate_hierarchy
-from psgc_etl.load.d1_loader import _database_path
+from psgc_etl.load.d1_loader import _database_path, rebuild_location_spans
 
 
 def publish_hierarchy(
@@ -228,6 +228,7 @@ def publish_hierarchy(
             ),
         )
 
+        rebuild_location_spans(connection)
         connection.commit()
 
         result.update(

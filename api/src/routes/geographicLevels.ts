@@ -23,24 +23,39 @@ geographicLevels.get("/", async (context) => {
     throw new ApiError(404, "RELEASE_NOT_FOUND", "The requested release does not exist.");
   }
 
-  const result = await context.env.DB
-    .prepare(
-      `SELECT
-        v.geographic_level,
-        COUNT(*) AS record_count
-      FROM source_records AS sr
-      INNER JOIN source_record_version_memberships AS vm
-        ON vm.release_id = sr.release_id
-        AND vm.psgc_code = sr.psgc_code
-      INNER JOIN source_record_versions AS v
-        ON v.version_id = vm.version_id
-        AND v.psgc_code = vm.psgc_code
-      WHERE sr.release_id = ?
-      GROUP BY v.geographic_level
-      ORDER BY v.geographic_level COLLATE NOCASE`,
-    )
-    .bind(releaseId)
-    .all<{ geographic_level: string | null; record_count: number }>();
+  const result =
+    typeof release.release_seq === "number" && release.release_seq > 0
+      ? await context.env.DB
+          .prepare(
+            `SELECT
+              s.geographic_level,
+              COUNT(*) AS record_count
+            FROM location_spans AS s
+            WHERE s.from_seq <= ?
+              AND s.to_seq >= ?
+            GROUP BY s.geographic_level
+            ORDER BY s.geographic_level COLLATE NOCASE`,
+          )
+          .bind(release.release_seq, release.release_seq)
+          .all<{ geographic_level: string | null; record_count: number }>()
+      : await context.env.DB
+          .prepare(
+            `SELECT
+              v.geographic_level,
+              COUNT(*) AS record_count
+            FROM source_records AS sr
+            INNER JOIN source_record_version_memberships AS vm
+              ON vm.release_id = sr.release_id
+              AND vm.psgc_code = sr.psgc_code
+            INNER JOIN source_record_versions AS v
+              ON v.version_id = vm.version_id
+              AND v.psgc_code = vm.psgc_code
+            WHERE sr.release_id = ?
+            GROUP BY v.geographic_level
+            ORDER BY v.geographic_level COLLATE NOCASE`,
+          )
+          .bind(releaseId)
+          .all<{ geographic_level: string | null; record_count: number }>();
 
   const unclassified = result.results.find(
     (item) => item.geographic_level === null,

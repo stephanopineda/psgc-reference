@@ -376,6 +376,48 @@ describe("release-scoped hierarchy API", () => {
     ]);
   });
 
+  it("treats empty parent_code and release_id query parameters as omitted", async () => {
+    const response = await request(
+      "/v1/locations?parent_code=&release_id=",
+      createDatabase({
+        releases: [olderRelease, release],
+      }),
+    );
+    const body = await response.json<{
+      data: Location[];
+      meta: {
+        release_id: string;
+        parent_code: string | null;
+        count: number;
+      };
+    }>();
+
+    expect(response.status).toBe(200);
+    expect(body.meta.release_id).toBe(releaseId);
+    expect(body.meta.parent_code).toBeNull();
+    expect(body.meta.count).toBe(1);
+  });
+
+  it("supports versioned lookup via query release_id on /v1/locations", async () => {
+    const response = await request(
+      `/v1/locations?parent_code=0900100000&release_id=${releaseId}`,
+      createDatabase({
+        releases: [olderRelease, release],
+      }),
+    );
+    const body = await response.json<{
+      data: Location[];
+      meta: { release_id: string; parent_code: string };
+    }>();
+
+    expect(response.status).toBe(200);
+    expect(body.meta.release_id).toBe(releaseId);
+    expect(body.meta.parent_code).toBe("0900100000");
+    expect(body.data.map((item) => item.psgc_code)).toEqual([
+      "0900101000",
+    ]);
+  });
+
   it("does not fall back when the latest PSA release is unpublished", async () => {
     const response = await request(
       "/v1/locations",

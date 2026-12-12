@@ -2,14 +2,14 @@
 
 ## 1. Overview
 
-The PSGC Reference database runs on Cloudflare D1 (SQLite) with foreign keys enabled (`PRAGMA foreign_keys = ON`). The schema is managed through sequential SQL migrations in [`migrations/`](../migrations/) (`0001` through `0007`).
+The PSGC Reference database runs on Cloudflare D1 (SQLite) with foreign keys enabled (`PRAGMA foreign_keys = ON`). The schema is managed through sequential SQL migrations in [`migrations/`](../migrations/) (`0001` through `0008`).
 
 The schema separates:
 
-1. **Release metadata** (`releases`)
-2. **Release-scoped source row provenance** (`source_records`)
-3. **Content-addressable record payloads** (`source_record_versions` and `source_record_version_memberships`)
-4. **Release-specific parent-child hierarchy** (`record_hierarchy`, `hierarchy_review_events`, and `hierarchy_publications`)
+1. **Release metadata** (`releases`, including chronological `release_seq`)
+2. **Temporal location & hierarchy spans** (`location_spans` — deduplicates unchanged records and parent-child edges across consecutive releases for $O(\text{children})$ cascading lookups)
+3. **Release-scoped source row provenance & content-addressable record versions** (`source_records`, `source_record_versions`, and `source_record_version_memberships`)
+4. **Release-specific parent-child hierarchy review & publication** (`record_hierarchy`, `hierarchy_review_events`, and `hierarchy_publications`)
 5. **Validation findings and cross-release identity assignments** (`validation_findings` and `entity_assignments`)
 6. **Immutable audit logs** (`release_audit_log`)
 
@@ -45,6 +45,7 @@ erDiagram
 | `0005` | `migrations/0005_hierarchy_publications.sql` | Creates `hierarchy_publications` to gate public hierarchy API endpoints on explicit publication and integrity counts. |
 | `0006` | `migrations/0006_hierarchy_review_events.sql` | Creates append-only `hierarchy_review_events` with `BEFORE UPDATE` and `BEFORE DELETE` immutability triggers. |
 | `0007` | `migrations/0007_release_audit_log_immutability.sql` | Adds `BEFORE UPDATE` and `BEFORE DELETE` immutability triggers to `release_audit_log`. |
+| `0008` | `migrations/0008_temporal_location_spans.sql` | Adds `release_seq` to `releases`, drops raw per-row Excel extraction JSON columns (`source_values_json`, `normalization_events_json`) from `source_record_versions`, and creates the temporal `location_spans` table and indexes for low-read cascading location lookups. |
 
 ---
 
@@ -73,10 +74,41 @@ Stores metadata and source file provenance for each imported PSA PSGC publicatio
 | `income_classification_basis` | `TEXT` | Nullable | Legal basis for income classification (e.g., `DOF DO No. 074.2024`) |
 | `source_profile_id` | `TEXT` | Nullable | Matched header profile (`psa-legacy-2024-2025` or `psa-2026-dof-074-2024`) |
 | `extraction_profile_version` | `TEXT` | Nullable | Extractor version (e.g., `2.0`) |
+| `release_seq` | `INTEGER` | `UNIQUE` | Chronological 1-based sequence number (`ORDER BY publication_date ASC, release_id ASC`) used for temporal span queries |
 
 **Indexes:**
 - `ux_releases_official_current` (`UNIQUE` on `is_official_current WHERE is_official_current = 1`)
 - `ix_releases_publication_date` (`publication_date DESC`)
+- `ux_releases_seq` (`UNIQUE` on `release_seq`)
+
+---
+
+### 4.1b `location_spans`
+
+Temporal span table storing deduplicated location attributes and immediate `parent_psgc_code` across consecutive releases (`from_seq <= release_seq AND to_seq >= release_seq`). When a barangay, municipality, city, province, or region remains unchanged across consecutive quarterly releases, it occupies a single row with `[from_seq, to_seq]` expanded, keeping multi-year history compact (~10.6 MB for 4 releases) and enabling $O(\text{children})$ indexed cascading lookups on Cloudflare D1.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `span_id` | `INTEGER` | `PRIMARY KEY AUTOINCREMENT` | Surrogate primary key |
+| `psgc_code` | `TEXT` | `NOT NULL`, `length = 10` | 10-digit PSGC code |
+| `parent_psgc_code` | `TEXT` | Nullable, `length = 10` | Immediate parent 10-digit PSGC code (`NULL` for top-level Regions) |
+| `from_seq` | `INTEGER` | `NOT NULL`, `> 0` | First `releases.release_seq` in which this exact state is active |
+| `to_seq` | `INTEGER` | `NOT NULL`, `>= from_seq` | Last consecutive `releases.release_seq` in which this exact state is active |
+| `name` | `TEXT` | `NOT NULL` | Geographic unit name |
+| `correspondence_code` | `TEXT` | Nullable | Legacy/correspondence code |
+| `geographic_level` | `TEXT` | Nullable | Geographic level (`Reg`, `Prov`, `City`, `Mun`, `SubMun`, `SGU`, `Bgy`, or `NULL`) |
+| `old_names` | `TEXT` | Nullable | Former names annotation |
+| `city_class` | `TEXT` | Nullable | City classification (`CC`, `HUC`, `ICC`, or `NULL`) |
+| `income_classification` | `TEXT` | Nullable | Income class (`1st`–`6th`, `*`, `-`, etc.) |
+| `urban_rural` | `TEXT` | Nullable | Urban/rural classification (`U`, `R`, `-`, or `NULL`) |
+| `population` | `INTEGER` | Nullable, `>= 0` | Normalized whole-number population |
+| `population_annotation` | `TEXT` | Nullable | Footnote or explanatory text |
+| `source_status_value` | `TEXT` | Nullable | Source status annotation (`Capital`, `Pob.`, or `NULL`) |
+
+**Indexes:**
+- `ix_location_spans_parent` (`parent_psgc_code, from_seq, to_seq, psgc_code`)
+- `ix_location_spans_roots` (`from_seq, to_seq, psgc_code WHERE parent_psgc_code IS NULL AND geographic_level = 'Reg'`)
+- `ix_location_spans_code` (`psgc_code, from_seq, to_seq`)
 
 ---
 
@@ -116,8 +148,6 @@ Content-addressable table storing deduplicated record attribute payloads across 
 | `population` | `INTEGER` | Nullable, `>= 0` | Normalized whole-number population |
 | `population_annotation` | `TEXT` | Nullable | Footnote or explanatory text from column 10 (blank header) |
 | `source_status_value` | `TEXT` | Nullable | Source status annotation (`Capital`, `Pob.`, or `NULL`) |
-| `source_values_json` | `TEXT` | `NOT NULL`, `json_valid` | JSON object of raw cell values before normalization |
-| `normalization_events_json` | `TEXT` | `NOT NULL`, `json_valid` | JSON object of exceptional normalization events (e.g., formula cache, `#N/A`, numeric-to-string) |
 
 **Keys & Indexes:**
 - `UNIQUE (version_id, psgc_code)`

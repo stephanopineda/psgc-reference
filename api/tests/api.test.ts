@@ -36,13 +36,6 @@ const record = {
   population: null,
   population_annotation: null,
   source_status_value: null,
-  source_values_json: JSON.stringify({ population: "#N/A" }),
-  normalization_events_json: JSON.stringify({
-    population: {
-      action: "KNOWN_SOURCE_ERROR_AS_MISSING",
-      status: "REVIEW",
-    },
-  }),
 };
 
 type MockStatement = {
@@ -191,28 +184,22 @@ describe("PSGC Reference API", () => {
     });
   });
 
-  it("returns a record and its source provenance", async () => {
+  it("returns a record by PSGC code and release", async () => {
     const response = await request(
       "/v1/records/0990100000?release_id=2026-Q3",
     );
     const body = await response.json<{
       data: {
         psgc_code: string;
+        name: string;
         population: number | null;
-        source_values: { population: string };
-        normalization_events: {
-          population: { action: string; status: string };
-        };
       };
     }>();
 
     expect(response.status).toBe(200);
     expect(body.data.psgc_code).toBe("0990100000");
+    expect(body.data.name).toBe("City of Isabela (Not a Province)");
     expect(body.data.population).toBeNull();
-    expect(body.data.source_values.population).toBe("#N/A");
-    expect(body.data.normalization_events.population.action).toBe(
-      "KNOWN_SOURCE_ERROR_AS_MISSING",
-    );
   });
 
   it("returns geographic levels for an explicit release", async () => {

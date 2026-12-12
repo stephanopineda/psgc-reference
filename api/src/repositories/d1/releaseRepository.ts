@@ -1,5 +1,6 @@
 export type Release = {
   release_id: string;
+  release_seq?: number | null;
   publication_date: string;
   source_filename: string;
   source_sha256: string;
@@ -43,7 +44,7 @@ export class ReleaseRepository {
     return this.db
       .prepare(
         `SELECT
-          release_id, publication_date, source_filename, source_sha256,
+          release_id, release_seq, publication_date, source_filename, source_sha256,
           source_size_bytes, worksheet_name, normalization_profile_version,
           record_count, status, is_official_current, imported_at, created_at,
           population_reference_year, urban_rural_reference_year,
@@ -77,7 +78,7 @@ export class ReleaseRepository {
     return this.db
       .prepare(
         `SELECT
-          release_id, publication_date, source_filename, source_sha256,
+          release_id, release_seq, publication_date, source_filename, source_sha256,
           source_size_bytes, worksheet_name, normalization_profile_version,
           record_count, status, is_official_current, imported_at, created_at,
           population_reference_year, urban_rural_reference_year,

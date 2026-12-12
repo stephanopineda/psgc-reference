@@ -39,7 +39,7 @@ function positiveInteger(
 async function requireRelease(
   db: D1Database,
   releaseId: string | undefined,
-): Promise<string> {
+) {
   if (!releaseId || !releaseId.trim()) {
     throw new ApiError(
       400,
@@ -54,12 +54,13 @@ async function requireRelease(
     throw new ApiError(404, "RELEASE_NOT_FOUND", "The requested release does not exist.");
   }
 
-  return releaseId;
+  return release;
 }
 
 records.get("/", async (context) => {
   const query = context.req.query();
-  const releaseId = await requireRelease(context.env.DB, query.release_id);
+  const release = await requireRelease(context.env.DB, query.release_id);
+  const releaseId = release.release_id;
 
   const pageSize = positiveInteger(
     query.page_size,
@@ -87,6 +88,7 @@ records.get("/", async (context) => {
   const repository = new RecordRepository(context.env.DB);
   const result = await repository.list({
     releaseId,
+    releaseSeq: release.release_seq,
     query: query.q,
     geographicLevel: query.geographic_level,
     cityClass: query.city_class,
@@ -106,10 +108,11 @@ records.get("/", async (context) => {
 });
 
 records.get("/:psgcCode", async (context) => {
-  const releaseId = await requireRelease(
+  const release = await requireRelease(
     context.env.DB,
     context.req.query("release_id"),
   );
+  const releaseId = release.release_id;
 
   const psgcCode = context.req.param("psgcCode");
 
@@ -122,7 +125,11 @@ records.get("/:psgcCode", async (context) => {
   }
 
   const repository = new RecordRepository(context.env.DB);
-  const record = await repository.findByCode(releaseId, psgcCode);
+  const record = await repository.findByCode(
+    releaseId,
+    psgcCode,
+    release.release_seq,
+  );
 
   if (!record) {
     throw new ApiError(
@@ -132,31 +139,7 @@ records.get("/:psgcCode", async (context) => {
     );
   }
 
-  let sourceValues: unknown;
-  let normalizationEvents: unknown;
-
-  try {
-    sourceValues = JSON.parse(record.source_values_json);
-    normalizationEvents = JSON.parse(record.normalization_events_json);
-  } catch {
-    throw new ApiError(
-      500,
-      "INVALID_STORED_JSON",
-      "The stored source provenance could not be decoded.",
-    );
-  }
-
-  const {
-    source_values_json: _sourceValuesJson,
-    normalization_events_json: _normalizationEventsJson,
-    ...publicRecord
-  } = record;
-
-  return success(context, {
-    ...publicRecord,
-    source_values: sourceValues,
-    normalization_events: normalizationEvents,
-  });
+  return success(context, record);
 });
 
 export default records;

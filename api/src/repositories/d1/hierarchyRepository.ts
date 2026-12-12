@@ -14,7 +14,11 @@ type CountResult = {
 export class HierarchyRepository {
   constructor(private readonly db: D1Database) {}
 
-  async assertPublished(releaseId: string): Promise<void> {
+  async assertPublished(
+    releaseId: string,
+    releaseRecordCount?: number,
+    releaseSeq?: number | null,
+  ): Promise<void> {
     const publication = await this.db
       .prepare(
         `SELECT
@@ -33,6 +37,46 @@ export class HierarchyRepository {
         "HIERARCHY_NOT_PUBLISHED",
         "The hierarchy for the selected release has not been published.",
       );
+    }
+
+    if (typeof releaseSeq === "number" && releaseSeq > 0) {
+      const regionCountResult = await this.db
+        .prepare(
+          `SELECT COUNT(*) AS count
+          FROM location_spans
+          WHERE parent_psgc_code IS NULL
+            AND geographic_level = 'Reg'
+            AND from_seq <= ?
+            AND to_seq >= ?`,
+        )
+        .bind(releaseSeq, releaseSeq)
+        .first<CountResult>();
+
+      const actualRegionCount = regionCountResult?.count ?? 0;
+      const actualRecordCount = releaseRecordCount ?? publication.record_count;
+      const expectedApprovedEdgeCount =
+        actualRecordCount - actualRegionCount;
+
+      if (
+        actualRecordCount !== publication.record_count ||
+        actualRegionCount === 0 ||
+        publication.approved_edge_count !== expectedApprovedEdgeCount
+      ) {
+        throw new ApiError(
+          503,
+          "HIERARCHY_PUBLICATION_INTEGRITY_ERROR",
+          "The published hierarchy failed its database integrity checks.",
+          {
+            expected_record_count: publication.record_count,
+            actual_record_count: actualRecordCount,
+            expected_approved_edge_count: publication.approved_edge_count,
+            actual_approved_edge_count: expectedApprovedEdgeCount,
+            region_count: actualRegionCount,
+          },
+        );
+      }
+
+      return;
     }
 
     const [
@@ -142,7 +186,23 @@ export class HierarchyRepository {
   async parentExists(
     releaseId: string,
     psgcCode: string,
+    releaseSeq?: number | null,
   ): Promise<boolean> {
+    if (typeof releaseSeq === "number" && releaseSeq > 0) {
+      const result = await this.db
+        .prepare(
+          `SELECT 1 AS found
+          FROM location_spans
+          WHERE psgc_code = ?
+            AND from_seq <= ?
+            AND to_seq >= ?`,
+        )
+        .bind(psgcCode, releaseSeq, releaseSeq)
+        .first<{ found: number }>();
+
+      return result !== null;
+    }
+
     const result = await this.db
       .prepare(
         `SELECT 1 AS found
@@ -155,7 +215,39 @@ export class HierarchyRepository {
     return result !== null;
   }
 
-  async listRegions(releaseId: string): Promise<SourceRecord[]> {
+  async listRegions(
+    releaseId: string,
+    releaseSeq?: number | null,
+  ): Promise<SourceRecord[]> {
+    if (typeof releaseSeq === "number" && releaseSeq > 0) {
+      const result = await this.db
+        .prepare(
+          `SELECT
+            ? AS release_id,
+            s.psgc_code,
+            s.name,
+            s.correspondence_code,
+            s.geographic_level,
+            s.old_names,
+            s.city_class,
+            s.income_classification,
+            s.urban_rural,
+            s.population,
+            s.population_annotation,
+            s.source_status_value
+          FROM location_spans AS s
+          WHERE s.parent_psgc_code IS NULL
+            AND s.geographic_level = 'Reg'
+            AND s.from_seq <= ?
+            AND s.to_seq >= ?
+          ORDER BY s.psgc_code ASC`,
+        )
+        .bind(releaseId, releaseSeq, releaseSeq)
+        .all<SourceRecord>();
+
+      return result.results;
+    }
+
     const result = await this.db
       .prepare(
         `SELECT
@@ -193,7 +285,36 @@ export class HierarchyRepository {
   async listChildren(
     releaseId: string,
     parentCode: string,
+    releaseSeq?: number | null,
   ): Promise<SourceRecord[]> {
+    if (typeof releaseSeq === "number" && releaseSeq > 0) {
+      const result = await this.db
+        .prepare(
+          `SELECT
+            ? AS release_id,
+            s.psgc_code,
+            s.name,
+            s.correspondence_code,
+            s.geographic_level,
+            s.old_names,
+            s.city_class,
+            s.income_classification,
+            s.urban_rural,
+            s.population,
+            s.population_annotation,
+            s.source_status_value
+          FROM location_spans AS s
+          WHERE s.parent_psgc_code = ?
+            AND s.from_seq <= ?
+            AND s.to_seq >= ?
+          ORDER BY s.psgc_code ASC`,
+        )
+        .bind(releaseId, parentCode, releaseSeq, releaseSeq)
+        .all<SourceRecord>();
+
+      return result.results;
+    }
+
     const result = await this.db
       .prepare(
         `SELECT

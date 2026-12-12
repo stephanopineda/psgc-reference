@@ -85,6 +85,26 @@ await check("latest published locations", "/v1/locations", (body) => {
 });
 
 await check(
+  "unified locations endpoint with empty parent_code and explicit release_id",
+  "/v1/locations?parent_code=&release_id=2026-Q3",
+  (body) => {
+    assert(body.meta?.release_id === "2026-Q3", "Incorrect release ID");
+    assert(body.meta?.parent_code === null, "Expected region-level results");
+    assert(body.data?.length === 18, "Expected 18 regions");
+  },
+);
+
+await check(
+  "unified locations endpoint with parent_code and release_id",
+  "/v1/locations?parent_code=0900000000&release_id=2026-Q3",
+  (body) => {
+    assert(body.meta?.release_id === "2026-Q3", "Incorrect release ID");
+    assert(body.meta?.parent_code === "0900000000", "Incorrect parent code");
+    assert(body.meta?.count === 6, "Expected six immediate children");
+  },
+);
+
+await check(
   "Region IX immediate children and PSGC ordering",
   "/v1/releases/2026-Q3/locations?parent_code=0900000000",
   (body) => {
@@ -156,21 +176,21 @@ await check(
 );
 
 await check(
-  "record provenance",
+  "record detail lookup",
   "/v1/records/0990100000?release_id=2026-Q3",
   (body) => {
     assert(
-      body.data?.source_values?.population === "#N/A",
-      "Raw source population value was not preserved",
+      body.data?.psgc_code === "0990100000",
+      "Unexpected PSGC code",
     );
-
-    const event = body.data?.normalization_events?.population;
     assert(
-      event?.action === "KNOWN_SOURCE_ERROR_AS_MISSING",
-      "Expected source-error normalization event",
+      body.data?.name === "City of Isabela (Not a Province)",
+      "Unexpected record name",
     );
-    assert(event?.status === "REVIEW", "Expected REVIEW status");
-    assert(event?.normalized_value === null, "Expected null normalized value");
+    assert(
+      body.data?.population === null,
+      "Expected null normalized population value",
+    );
   },
 );
 

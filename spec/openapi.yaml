@@ -120,23 +120,31 @@ paths:
 
   /v1/locations:
     get:
-      operationId: listLatestLocations
-      summary: List locations from the latest PSA release
+      operationId: listLocations
+      summary: List regions or immediate children of a location (latest or versioned)
       description: >
-        Resolves the latest available PSA release using publication_date
-        descending, with release_id descending as a deterministic tie-breaker.
-        Returns regions when parent_code is omitted, or immediate children
-        when parent_code is supplied. The selected release must have a
-        published, integrity-valid hierarchy. The API does not fall back
-        to an older release if the latest release is unpublished.
+        When release_id is omitted or empty, resolves the latest available PSA
+        release using publication_date descending, with release_id descending
+        as a deterministic tie-breaker. When release_id is provided, scopes
+        the lookup to that release. Returns top-level regions when parent_code
+        is omitted or empty, or immediate children when parent_code is
+        supplied. The selected release must have a published, integrity-valid
+        hierarchy. The API does not fall back to an older release if the
+        selected release is unpublished.
       parameters:
         - name: parent_code
           in: query
           required: false
-          description: Ten-digit PSGC code of the parent location.
+          description: Ten-digit PSGC code of the parent location. Omit or leave empty to list regions.
           schema:
             type: string
             pattern: "^[0-9]{10}$"
+        - name: release_id
+          in: query
+          required: false
+          description: Optional release identifier (e.g. 2026-Q3). Omit or leave empty to use the latest PSA release.
+          schema:
+            type: string
       responses:
         "200":
           description: Regions or immediate children from the latest PSA release
@@ -404,9 +412,9 @@ components:
           type: string
           pattern: "^[0-9]{10}$"
         source_record_id:
-          type: string
+          type: [string, "null"]
         source_row_number:
-          type: integer
+          type: [integer, "null"]
         name:
           type: string
         correspondence_code:
@@ -430,8 +438,6 @@ components:
       required:
         - release_id
         - psgc_code
-        - source_record_id
-        - source_row_number
         - name
         - correspondence_code
         - geographic_level
@@ -472,20 +478,13 @@ components:
         - data
         - meta
 
-    RecordDetail:
-      allOf:
-        - $ref: "#/components/schemas/SourceRecord"
-        - type: object
-          properties:
-            source_values:
-              type: object
-              additionalProperties: true
-            normalization_events:
-              type: object
-              additionalProperties: true
-          required:
-            - source_values
-            - normalization_events
+    RecordDetailResponse:
+      type: object
+      properties:
+        data:
+          $ref: "#/components/schemas/SourceRecord"
+      required:
+        - data
 
     ReleaseListResponse:
       type: object
@@ -578,14 +577,6 @@ components:
       required:
         - data
         - meta
-
-    RecordDetailResponse:
-      type: object
-      properties:
-        data:
-          $ref: "#/components/schemas/RecordDetail"
-      required:
-        - data
 
     ErrorResponse:
       type: object

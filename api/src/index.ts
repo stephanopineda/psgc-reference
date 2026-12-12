@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import type { Bindings } from "./config/env";
 import { ApiError } from "./domain/errors";
 import health from "./routes/health";
@@ -8,6 +9,18 @@ import records from "./routes/records";
 import releases from "./routes/releases";
 
 const app = new Hono<{ Bindings: Bindings }>();
+
+app.use("*", cors());
+
+app.use("/v1/*", async (context, next) => {
+  await next();
+  if (context.req.method === "GET" && context.res.status === 200) {
+    context.res.headers.set(
+      "Cache-Control",
+      "public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800",
+    );
+  }
+});
 
 app.route("/healthz", health);
 app.route("/v1/releases", releases);

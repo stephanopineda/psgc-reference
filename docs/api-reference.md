@@ -112,16 +112,22 @@ Returns metadata for a single release along with validation finding counts group
 
 ---
 
-### 3.4 `GET /v1/releases/{releaseId}/locations`
+### 3.4 `GET /v1/locations` (and `GET /v1/releases/{releaseId}/locations`)
 
-Cascading location hierarchy lookup for an explicitly selected release.
+Unified cascading location hierarchy lookup supporting both the latest PSA release and any versioned release.
 
-- **Path Parameters:**
-  - `releaseId` (required): Release ID (e.g., `2026-Q3`).
 - **Query Parameters:**
   - `parent_code` (optional): 10-digit PSGC code (`^[0-9]{10}$`).
-    - When **omitted**, returns all top-level regions (`geographic_level = 'Reg'`) ordered by `psgc_code ASC`.
-    - When **supplied**, returns immediate approved children (`relationship_type = 'PARENT_OF'`, `review_status = 'APPROVED'`) ordered by `psgc_code ASC`. An empty `data` array (`[]`) indicates a valid leaf location with no children.
+    - When **omitted or empty** (`?parent_code=`), returns all top-level regions (`geographic_level = 'Reg'`) ordered by `psgc_code ASC`.
+    - When **supplied** (`?parent_code=0900000000`), returns immediate approved children ordered by `psgc_code ASC`. An empty `data` array (`[]`) indicates a valid leaf location with no children.
+  - `release_id` (optional): Release ID (e.g., `2026-Q3`).
+    - When **omitted or empty** (`?release_id=`), resolves the latest available PSA release (`ORDER BY publication_date DESC, release_id DESC LIMIT 1`).
+    - When **supplied**, scopes the lookup to that specific release.
+- **Common Call Patterns:**
+  - `GET /v1/locations` (or `/v1/locations?parent_code=`) — Latest regions
+  - `GET /v1/locations?release_id=2026-Q3` (or `/v1/locations?parent_code=&release_id=2026-Q3`) — Versioned regions
+  - `GET /v1/locations?parent_code=0900000000` — Latest children of `0900000000`
+  - `GET /v1/locations?parent_code=0900000000&release_id=2026-Q3` — Versioned children of `0900000000`
 - **200 OK:**
   ```json
   {
@@ -129,8 +135,6 @@ Cascading location hierarchy lookup for an explicitly selected release.
       {
         "release_id": "2026-Q3",
         "psgc_code": "0100000000",
-        "source_record_id": "...",
-        "source_row_number": 2,
         "name": "Region I (Ilocos Region)",
         "correspondence_code": "010000000",
         "geographic_level": "Reg",
@@ -152,22 +156,13 @@ Cascading location hierarchy lookup for an explicitly selected release.
   }
   ```
 - **Errors:**
-  - `400 INVALID_PARAMETER`: `parent_code` specified more than once.
+  - `400 INVALID_PARAMETER`: `parent_code` or `release_id` specified more than once, or path `releaseId` conflicts with query `release_id`.
   - `400 INVALID_PSGC_CODE`: `parent_code` is not a 10-digit numeric string.
-  - `404 RELEASE_NOT_FOUND`: `releaseId` does not exist.
+  - `404 RELEASE_NOT_FOUND`: Requested `release_id` does not exist.
+  - `404 NO_RELEASES_AVAILABLE`: No PSA releases exist in the database.
   - `404 LOCATION_NOT_FOUND`: `parent_code` does not exist in the selected release.
   - `409 HIERARCHY_NOT_PUBLISHED`: The release's hierarchy is not published (`PUBLISHED`).
   - `503 HIERARCHY_PUBLICATION_INTEGRITY_ERROR`: Live database integrity verification failed.
-
----
-
-### 3.5 `GET /v1/locations`
-
-Cascading location hierarchy lookup for the latest available PSA release (`ORDER BY publication_date DESC, release_id DESC LIMIT 1`).
-
-- **Query Parameters:**
-  - `parent_code` (optional): 10-digit PSGC code (`^[0-9]{10}$`). Omit to list regions; supply to list immediate children.
-- **Behavior & Errors:** Same response shape and error codes as `/v1/releases/{releaseId}/locations`, plus `404 NO_RELEASES_AVAILABLE` if no PSA releases exist in the database. Does not fall back to an older release if the latest release's hierarchy is unpublished.
 
 ---
 
@@ -229,9 +224,9 @@ Searches and filters records within an explicitly selected release with paginati
 
 ---
 
-### 3.8 `GET /v1/records/{psgcCode}`
+### 3.7 `GET /v1/records/{psgcCode}`
 
-Retrieves a single record by its 10-digit PSGC code in an explicitly selected release, including raw `source_values` and `normalization_events`.
+Retrieves a single record by its 10-digit PSGC code in an explicitly selected release.
 
 - **Path Parameters:**
   - `psgcCode` (required): 10-digit PSGC code (`^[0-9]{10}$`).
@@ -243,8 +238,6 @@ Retrieves a single record by its 10-digit PSGC code in an explicitly selected re
     "data": {
       "release_id": "2026-Q3",
       "psgc_code": "0990100000",
-      "source_record_id": "...",
-      "source_row_number": 21319,
       "name": "City of Isabela (Not a Province)",
       "correspondence_code": "099701000",
       "geographic_level": null,
@@ -254,34 +247,11 @@ Retrieves a single record by its 10-digit PSGC code in an explicitly selected re
       "urban_rural": null,
       "population": null,
       "population_annotation": null,
-      "source_status_value": null,
-      "source_values": {
-        "psgc_code": "0990100000",
-        "name": "City of Isabela (Not a Province)",
-        "correspondence_code": "099701000",
-        "geographic_level": null,
-        "old_names": null,
-        "city_class": null,
-        "income_classification": null,
-        "urban_rural": null,
-        "population": "#N/A",
-        "population_annotation": null,
-        "source_status_value": null
-      },
-      "normalization_events": {
-        "population": {
-          "action": "KNOWN_SOURCE_ERROR_AS_MISSING",
-          "status": "REVIEW",
-          "value_origin": "SOURCE",
-          "raw_value": "#N/A",
-          "normalized_value": null,
-          "rationale": "The 3Q 2026 PSA source represents this record's population as Excel #N/A..."
-        }
-      }
+      "source_status_value": null
     }
   }
   ```
-- **Errors:** `400 RELEASE_REQUIRED`, `400 INVALID_PSGC_CODE`, `404 RELEASE_NOT_FOUND`, `404 RECORD_NOT_FOUND`, `500 INVALID_STORED_JSON`
+- **Errors:** `400 RELEASE_REQUIRED`, `400 INVALID_PSGC_CODE`, `404 RELEASE_NOT_FOUND`, `404 RECORD_NOT_FOUND`
 
 ---
 

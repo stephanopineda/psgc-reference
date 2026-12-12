@@ -8,7 +8,35 @@ import { ReleaseRepository } from "../repositories/d1/releaseRepository";
 const locations = new Hono<{ Bindings: Bindings }>();
 
 locations.get("/", async (context) => {
-  const requestedReleaseId = context.req.param("releaseId");
+  const pathReleaseId = context.req.param("releaseId");
+  const queryReleaseIds = context.req.queries("release_id") ?? [];
+
+  if (queryReleaseIds.length > 1) {
+    throw new ApiError(
+      400,
+      "INVALID_PARAMETER",
+      "release_id must be specified only once.",
+    );
+  }
+
+  const queryReleaseId =
+    queryReleaseIds[0] !== undefined && queryReleaseIds[0].trim() !== ""
+      ? queryReleaseIds[0].trim()
+      : undefined;
+
+  if (
+    pathReleaseId !== undefined &&
+    queryReleaseId !== undefined &&
+    pathReleaseId !== queryReleaseId
+  ) {
+    throw new ApiError(
+      400,
+      "INVALID_PARAMETER",
+      "Path releaseId and query release_id must match when both are provided.",
+    );
+  }
+
+  const requestedReleaseId = pathReleaseId ?? queryReleaseId;
   const releases = new ReleaseRepository(context.env.DB);
 
   const release = requestedReleaseId
@@ -27,9 +55,9 @@ locations.get("/", async (context) => {
 
   const releaseId = release.release_id;
 
-  const parentCodes = context.req.queries("parent_code") ?? [];
+  const rawParentCodes = context.req.queries("parent_code") ?? [];
 
-  if (parentCodes.length > 1) {
+  if (rawParentCodes.length > 1) {
     throw new ApiError(
       400,
       "INVALID_PARAMETER",
@@ -37,7 +65,11 @@ locations.get("/", async (context) => {
     );
   }
 
-  const parentCode = parentCodes[0];
+  const rawParentCode = rawParentCodes[0];
+  const parentCode =
+    rawParentCode !== undefined && rawParentCode.trim() !== ""
+      ? rawParentCode.trim()
+      : undefined;
 
   if (parentCode !== undefined && !/^[0-9]{10}$/.test(parentCode)) {
     throw new ApiError(
@@ -49,10 +81,17 @@ locations.get("/", async (context) => {
 
   const repository = new HierarchyRepository(context.env.DB);
 
-  await repository.assertPublished(releaseId);
+  await repository.assertPublished(
+    releaseId,
+    release.record_count,
+    release.release_seq,
+  );
 
   if (parentCode === undefined) {
-    const regions = await repository.listRegions(releaseId);
+    const regions = await repository.listRegions(
+      releaseId,
+      release.release_seq,
+    );
 
     return success(context, regions, {
       release_id: releaseId,
@@ -65,6 +104,7 @@ locations.get("/", async (context) => {
   const parentExists = await repository.parentExists(
     releaseId,
     parentCode,
+    release.release_seq,
   );
 
   if (!parentExists) {
@@ -75,7 +115,11 @@ locations.get("/", async (context) => {
     );
   }
 
-  const children = await repository.listChildren(releaseId, parentCode);
+  const children = await repository.listChildren(
+    releaseId,
+    parentCode,
+    release.release_seq,
+  );
 
   return success(context, children, {
     release_id: releaseId,
