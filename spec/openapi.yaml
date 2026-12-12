@@ -78,46 +78,6 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /v1/releases/{releaseId}/locations:
-    get:
-      operationId: listReleaseLocations
-      summary: List regions or the immediate children of a location
-      description: >
-        Returns top-level regions when parent_code is omitted. When
-        parent_code is supplied, returns only its immediate children.
-        Clients can traverse the complete hierarchy by recursively requesting
-        children. All relationships belong to the selected release and only
-        approved relationships are exposed. The hierarchy must be explicitly
-        published before this endpoint can return data. An empty child list
-        means the selected location has no children.
-      parameters:
-        - $ref: "#/components/parameters/ReleaseId"
-        - name: parent_code
-          in: query
-          required: false
-          description: >
-            Ten-digit PSGC code of the parent location. Omit to list regions.
-          schema:
-            type: string
-            pattern: "^[0-9]{10}$"
-      responses:
-        "200":
-          description: Regions or immediate children in the selected release
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/LocationListResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/HierarchyNotPublished"
-        "500":
-          $ref: "#/components/responses/InternalError"
-        "503":
-          $ref: "#/components/responses/HierarchyIntegrityError"
-
   /v1/locations:
     get:
       operationId: listLocations
@@ -147,11 +107,51 @@ paths:
             type: string
       responses:
         "200":
-          description: Regions or immediate children from the latest PSA release
+          description: Regions or immediate children from the selected PSA release
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/LocationListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/HierarchyNotPublished"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/HierarchyIntegrityError"
+
+  /v1/locations/{psgcCode}:
+    get:
+      operationId: getLocationWithAncestors
+      summary: Look up a location and its root-to-parent ancestor chain
+      description: >
+        Retrieves a single location by 10-digit PSGC code along with its
+        ordered ancestor path (from the top-level Region down to its immediate
+        parent) so cascading address forms can pre-populate parent dropdowns.
+        Defaults to the latest PSA release when release_id is omitted.
+      parameters:
+        - name: psgcCode
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9]{10}$"
+        - name: release_id
+          in: query
+          required: false
+          description: Optional release identifier (e.g. 2026-Q3). Omit or leave empty to use the latest PSA release.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Location detail and ancestor chain
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LocationDetailResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -415,6 +415,10 @@ components:
           type: [string, "null"]
         source_row_number:
           type: [integer, "null"]
+        parent_psgc_code:
+          type: [string, "null"]
+        has_children:
+          type: boolean
         name:
           type: string
         correspondence_code:
@@ -474,6 +478,35 @@ components:
             - release_id
             - parent_code
             - count
+      required:
+        - data
+        - meta
+
+    LocationDetailResponse:
+      type: object
+      properties:
+        data:
+          allOf:
+            - $ref: "#/components/schemas/SourceRecord"
+            - type: object
+              properties:
+                ancestors:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/SourceRecord"
+              required:
+                - ancestors
+        meta:
+          type: object
+          properties:
+            release_id:
+              type: string
+            publication_date:
+              type: string
+              format: date
+          required:
+            - release_id
+            - publication_date
       required:
         - data
         - meta

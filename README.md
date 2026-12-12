@@ -141,23 +141,25 @@ The integration test verifies `/healthz`, release metadata, published hierarchy 
 | `GET` | `/healthz` | None | API and database health check |
 | `GET` | `/v1/releases` | None | List available releases ordered by `publication_date` descending |
 | `GET` | `/v1/releases/{releaseId}` | Path `releaseId` | Release metadata and validation finding counts by severity |
-| `GET` | `/v1/locations` | Optional `release_id` query (defaults to latest PSA release) | Cascading hierarchy lookup: top-level regions (when `parent_code` is omitted or empty) or immediate children (`?parent_code={10-digit}`) |
-| `GET` | `/v1/releases/{releaseId}/locations` | Path `releaseId` | Release-scoped alias for cascading hierarchy lookup |
+| `GET` | `/v1/locations` | Optional `release_id` query (defaults to latest PSA release) | Cascading hierarchy lookup: top-level regions (when `parent_code` is omitted or empty) or immediate children (`?parent_code={10-digit}`), including `has_children` |
+| `GET` | `/v1/locations/{psgcCode}` | Optional `release_id` query (defaults to latest PSA release) | Single location lookup with its ordered root-to-parent `ancestors` chain |
 | `GET` | `/v1/geographic-levels?release_id={id}` | Query `release_id` (required) | Geographic levels (`Reg`, `Prov`, `City`, `Mun`, `SubMun`, `SGU`, `Bgy`) and record counts |
 | `GET` | `/v1/records?release_id={id}` | Query `release_id` (required) | Paginated record search (`q`, `geographic_level`, `city_class`, `income_classification`, `urban_rural`, `page`, `page_size`) |
 | `GET` | `/v1/records/{psgcCode}?release_id={id}` | Query `release_id` (required) | Single record detail by 10-digit PSGC code |
 
 Key API behaviors:
 
-- **Unified cascading locations (`/v1/locations`):**
+- **Unified cascading locations (`/v1/locations` and `/v1/locations/{psgcCode}`):**
   - `GET /v1/locations` (or `/v1/locations?parent_code=`) — Returns top-level regions from the latest PSA release.
   - `GET /v1/locations?release_id=2026-Q3` (or `/v1/locations?parent_code=&release_id=2026-Q3`) — Returns top-level regions from the specified release.
   - `GET /v1/locations?parent_code=0900000000` — Returns immediate children from the latest PSA release.
   - `GET /v1/locations?parent_code=0900000000&release_id=2026-Q3` — Returns immediate children from the specified release.
+  - `GET /v1/locations/{psgcCode}` (with optional `?release_id=`) — Returns the location and its ordered `ancestors` chain (`[Region, Province/City, Municipality/SubMun]`) for pre-populating address forms.
+  - Every location object includes `has_children: boolean` and `parent_psgc_code: string | null`.
 - **Record and geographic-level endpoints** require an explicit `release_id` query parameter (`400 RELEASE_REQUIRED` if omitted).
-- **Hierarchy location endpoints** (`/v1/locations` and `/v1/releases/{releaseId}/locations`) serve only releases whose hierarchy is `PUBLISHED` in `hierarchy_publications` (`409 HIERARCHY_NOT_PUBLISHED` otherwise) and pass database integrity checks (`503 HIERARCHY_PUBLICATION_INTEGRITY_ERROR` on mismatch).
+- **Hierarchy location endpoints** (`/v1/locations` and `/v1/locations/{psgcCode}`) serve only releases whose hierarchy is `PUBLISHED` in `hierarchy_publications` (`409 HIERARCHY_NOT_PUBLISHED` otherwise) and pass database integrity checks (`503 HIERARCHY_PUBLICATION_INTEGRITY_ERROR` on mismatch).
 - `/v1/locations` resolves the newest PSA release (`publication_date DESC, release_id DESC`) when `release_id` is omitted, and does **not** fall back to an older release if the newest release's hierarchy is unpublished.
-- All `GET /v1/*` responses include CORS headers (`Access-Control-Allow-Origin: *`) and Edge caching headers (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`).
+- All `GET /v1/*` responses include CORS headers (`Access-Control-Allow-Origin: *`), Edge caching headers (`Cache-Control: public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800`), and Cloudflare Worker Cache API (`caches.default`) caching so repeated requests on `*.workers.dev` or custom domains cost 0 D1 reads.
 - The OpenAPI 3.1 specification is maintained at `spec/openapi.yaml`.
 
 ## Documentation Index

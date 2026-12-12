@@ -6,6 +6,8 @@ type Location = {
   psgc_code: string;
   source_record_id: string;
   source_row_number: number;
+  parent_psgc_code?: string | null;
+  has_children?: boolean;
   name: string;
   correspondence_code: null;
   geographic_level: string;
@@ -279,6 +281,24 @@ function createDatabase(options?: {
               : null) as T | null;
           }
 
+          if (
+            sql.includes("FROM source_records AS sr") &&
+            sql.includes("LEFT JOIN record_hierarchy AS h")
+          ) {
+            const [requestedRelease, psgcCode] = statement.values;
+            const rec = records.find(
+              (item) =>
+                item.release_id === requestedRelease &&
+                item.psgc_code === psgcCode,
+            );
+            if (!rec) return null;
+            const edge = edges.find((e) => e.child === psgcCode);
+            return {
+              ...rec,
+              parent_psgc_code: edge ? edge.parent : null,
+            } as T;
+          }
+
           return null;
         },
         async all<T>() {
@@ -329,7 +349,7 @@ async function request(
   );
 }
 
-describe("release-scoped hierarchy API", () => {
+describe("unified cascading hierarchy API (/v1/locations)", () => {
   it("returns regions from the latest PSA release by publication date", async () => {
     const response = await request(
       "/v1/locations",
@@ -433,9 +453,9 @@ describe("release-scoped hierarchy API", () => {
     });
   });
 
-  it("returns only regions when parent_code is omitted", async () => {
+  it("returns only regions when parent_code is omitted with explicit release_id", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations`,
+      `/v1/locations?release_id=${releaseId}`,
     );
     const body = await response.json<{
       data: Location[];
@@ -462,21 +482,28 @@ describe("release-scoped hierarchy API", () => {
     );
   });
 
-  it("returns only immediate children for a parent code", async () => {
+  it("returns a single location and its root-to-parent ancestors via /v1/locations/:psgcCode", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations?parent_code=0900100000`,
+      `/v1/locations/0900101001?release_id=${releaseId}`,
     );
-    const body = await response.json<{ data: Location[] }>();
+    const body = await response.json<{
+      data: Location & { ancestors: Location[] };
+      meta: { release_id: string; publication_date: string };
+    }>();
 
     expect(response.status).toBe(200);
-    expect(body.data.map((item) => item.psgc_code)).toEqual([
+    expect(body.data.psgc_code).toBe("0900101001");
+    expect(body.data.name).toBe("Barangay A");
+    expect(body.data.ancestors.map((a) => a.psgc_code)).toEqual([
+      "0900000000",
+      "0900100000",
       "0900101000",
     ]);
   });
 
   it("rejects an unpublished hierarchy instead of returning an empty list", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations`,
+      `/v1/locations?release_id=${releaseId}`,
       createDatabase({ published: false }),
     );
 
@@ -488,7 +515,7 @@ describe("release-scoped hierarchy API", () => {
 
   it("rejects publication metadata that no longer matches the database", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations`,
+      `/v1/locations?release_id=${releaseId}`,
       createDatabase({ corruptCount: true }),
     );
 
@@ -500,7 +527,7 @@ describe("release-scoped hierarchy API", () => {
 
   it("rejects malformed parent codes", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations?parent_code=invalid`,
+      `/v1/locations?parent_code=invalid&release_id=${releaseId}`,
     );
 
     expect(response.status).toBe(400);
@@ -511,7 +538,7 @@ describe("release-scoped hierarchy API", () => {
 
   it("rejects a parent code absent from the selected release", async () => {
     const response = await request(
-      `/v1/releases/${releaseId}/locations?parent_code=9999999999`,
+      `/v1/locations?parent_code=9999999999&release_id=${releaseId}`,
     );
 
     expect(response.status).toBe(404);
@@ -522,7 +549,7 @@ describe("release-scoped hierarchy API", () => {
 
   it("rejects an unknown release", async () => {
     const response = await request(
-      "/v1/releases/unknown/locations",
+      "/v1/locations?release_id=unknown",
     );
 
     expect(response.status).toBe(404);
@@ -541,7 +568,7 @@ describe("release-scoped hierarchy API", () => {
       visited.add(parentCode);
 
       const response = await request(
-        `/v1/releases/${releaseId}/locations?parent_code=${parentCode}`,
+        `/v1/locations?parent_code=${parentCode}&release_id=${releaseId}`,
       );
       expect(response.status).toBe(200);
 

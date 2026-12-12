@@ -46,6 +46,7 @@ erDiagram
 | `0006` | `migrations/0006_hierarchy_review_events.sql` | Creates append-only `hierarchy_review_events` with `BEFORE UPDATE` and `BEFORE DELETE` immutability triggers. |
 | `0007` | `migrations/0007_release_audit_log_immutability.sql` | Adds `BEFORE UPDATE` and `BEFORE DELETE` immutability triggers to `release_audit_log`. |
 | `0008` | `migrations/0008_temporal_location_spans.sql` | Adds `release_seq` to `releases`, drops raw per-row Excel extraction JSON columns (`source_values_json`, `normalization_events_json`) from `source_record_versions`, and creates the temporal `location_spans` table and indexes for low-read cascading location lookups. |
+| `0009` | `migrations/0009_location_spans_has_children.sql` | Adds precomputed `has_children` (`0` or `1`) to `location_spans` so cascading UI selectors know whether a location is expandable without extra queries. |
 
 ---
 
@@ -104,6 +105,7 @@ Temporal span table storing deduplicated location attributes and immediate `pare
 | `population` | `INTEGER` | Nullable, `>= 0` | Normalized whole-number population |
 | `population_annotation` | `TEXT` | Nullable | Footnote or explanatory text |
 | `source_status_value` | `TEXT` | Nullable | Source status annotation (`Capital`, `Pob.`, or `NULL`) |
+| `has_children` | `INTEGER` | `NOT NULL DEFAULT 0`, `IN (0, 1)` | Precomputed flag (`1` if any location in the release has `parent_psgc_code = psgc_code`, `0` for leaf nodes) |
 
 **Indexes:**
 - `ix_location_spans_parent` (`parent_psgc_code, from_seq, to_seq, psgc_code`)

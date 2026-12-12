@@ -55,33 +55,23 @@ await check("release detail", "/v1/releases/2026-Q3", (body) => {
   assert(review?.count === 1, "Expected one review finding");
 });
 
-await check(
-  "release-scoped published regions and PSGC ordering",
-  "/v1/releases/2026-Q3/locations",
-  (body) => {
-    const codes = body.data?.map((item) => item.psgc_code) ?? [];
-
-    assert(codes.length === 18, "Expected 18 regions");
-    assert(body.meta?.release_id === "2026-Q3", "Incorrect release ID");
-    assert(
-      body.meta?.publication_date === "2026-09-30",
-      "Incorrect publication date",
-    );
-    assert(body.meta?.parent_code === null, "Expected region-level results");
-    assert(body.meta?.count === 18, "Incorrect region count");
-    assert(codes[0] === "0100000000", "Unexpected first PSGC code");
-    assert(codes[17] === "1900000000", "Unexpected last PSGC code");
-    assert(
-      codes.every((code, index) => index === 0 || codes[index - 1] < code),
-      "Regions are not ordered by ascending PSGC code",
-    );
-  },
-);
-
 await check("latest published locations", "/v1/locations", (body) => {
+  const codes = body.data?.map((item) => item.psgc_code) ?? [];
+
   assert(body.meta?.release_id === "2026-Q3", "Latest endpoint selected wrong release");
   assert(body.meta?.publication_date === "2026-09-30", "Incorrect publication date");
-  assert(body.data?.length === 18, "Expected 18 regions");
+  assert(body.meta?.parent_code === null, "Expected region-level results");
+  assert(codes.length === 18, "Expected 18 regions");
+  assert(codes[0] === "0100000000", "Unexpected first PSGC code");
+  assert(codes[17] === "1900000000", "Unexpected last PSGC code");
+  assert(
+    body.data.every((item) => item.has_children === true),
+    "Expected all regions to have has_children=true",
+  );
+  assert(
+    codes.every((code, index) => index === 0 || codes[index - 1] < code),
+    "Regions are not ordered by ascending PSGC code",
+  );
 });
 
 await check(
@@ -95,18 +85,8 @@ await check(
 );
 
 await check(
-  "unified locations endpoint with parent_code and release_id",
-  "/v1/locations?parent_code=0900000000&release_id=2026-Q3",
-  (body) => {
-    assert(body.meta?.release_id === "2026-Q3", "Incorrect release ID");
-    assert(body.meta?.parent_code === "0900000000", "Incorrect parent code");
-    assert(body.meta?.count === 6, "Expected six immediate children");
-  },
-);
-
-await check(
   "Region IX immediate children and PSGC ordering",
-  "/v1/releases/2026-Q3/locations?parent_code=0900000000",
+  "/v1/locations?parent_code=0900000000&release_id=2026-Q3",
   (body) => {
     const codes = body.data?.map((item) => item.psgc_code) ?? [];
     const expectedCodes = [
@@ -124,11 +104,30 @@ await check(
     );
     assert(body.meta?.parent_code === "0900000000", "Incorrect parent code");
     assert(body.meta?.count === 6, "Expected six immediate children");
+    assert(
+      body.data.every((item) => item.has_children === true),
+      "Expected Region IX immediate children to have has_children=true",
+    );
+  },
+);
+
+await check(
+  "location detail and ancestor chain lookup",
+  "/v1/locations/0990101002",
+  (body) => {
+    assert(body.data?.psgc_code === "0990101002", "Unexpected location PSGC code");
+    assert(body.data?.has_children === false, "Expected barangay to have has_children=false");
+    const ancestorCodes = body.data?.ancestors?.map((a) => a.psgc_code) ?? [];
+    assert(
+      JSON.stringify(ancestorCodes) ===
+        JSON.stringify(["0900000000", "0990100000", "0990101000"]),
+      `Unexpected ancestor chain: ${JSON.stringify(ancestorCodes)}`,
+    );
   },
 );
 
 const invalidParent = await fetch(
-  `${baseUrl}/v1/releases/2026-Q3/locations?parent_code=123`,
+  `${baseUrl}/v1/locations?parent_code=123`,
 );
 const invalidParentBody = await invalidParent.json();
 
@@ -141,7 +140,7 @@ passed += 1;
 console.log("PASS invalid parent PSGC code");
 
 const missingParent = await fetch(
-  `${baseUrl}/v1/releases/2026-Q3/locations?parent_code=9999999999`,
+  `${baseUrl}/v1/locations?parent_code=9999999999`,
 );
 const missingParentBody = await missingParent.json();
 

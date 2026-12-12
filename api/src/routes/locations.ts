@@ -7,10 +7,10 @@ import { ReleaseRepository } from "../repositories/d1/releaseRepository";
 
 const locations = new Hono<{ Bindings: Bindings }>();
 
-locations.get("/", async (context) => {
-  const pathReleaseId = context.req.param("releaseId");
-  const queryReleaseIds = context.req.queries("release_id") ?? [];
-
+async function resolveRelease(
+  db: D1Database,
+  queryReleaseIds: string[],
+) {
   if (queryReleaseIds.length > 1) {
     throw new ApiError(
       400,
@@ -19,26 +19,12 @@ locations.get("/", async (context) => {
     );
   }
 
-  const queryReleaseId =
+  const requestedReleaseId =
     queryReleaseIds[0] !== undefined && queryReleaseIds[0].trim() !== ""
       ? queryReleaseIds[0].trim()
       : undefined;
 
-  if (
-    pathReleaseId !== undefined &&
-    queryReleaseId !== undefined &&
-    pathReleaseId !== queryReleaseId
-  ) {
-    throw new ApiError(
-      400,
-      "INVALID_PARAMETER",
-      "Path releaseId and query release_id must match when both are provided.",
-    );
-  }
-
-  const requestedReleaseId = pathReleaseId ?? queryReleaseId;
-  const releases = new ReleaseRepository(context.env.DB);
-
+  const releases = new ReleaseRepository(db);
   const release = requestedReleaseId
     ? await releases.findById(requestedReleaseId)
     : await releases.findLatest();
@@ -52,6 +38,15 @@ locations.get("/", async (context) => {
         : "No PSA releases are available.",
     );
   }
+
+  return release;
+}
+
+locations.get("/", async (context) => {
+  const release = await resolveRelease(
+    context.env.DB,
+    context.req.queries("release_id") ?? [],
+  );
 
   const releaseId = release.release_id;
 
@@ -127,6 +122,58 @@ locations.get("/", async (context) => {
     parent_code: parentCode,
     count: children.length,
   });
+});
+
+locations.get("/:psgcCode", async (context) => {
+  const release = await resolveRelease(
+    context.env.DB,
+    context.req.queries("release_id") ?? [],
+  );
+
+  const releaseId = release.release_id;
+  const psgcCode = context.req.param("psgcCode");
+
+  if (!/^[0-9]{10}$/.test(psgcCode)) {
+    throw new ApiError(
+      400,
+      "INVALID_PSGC_CODE",
+      "psgc_code must contain exactly 10 digits.",
+    );
+  }
+
+  const repository = new HierarchyRepository(context.env.DB);
+
+  await repository.assertPublished(
+    releaseId,
+    release.record_count,
+    release.release_seq,
+  );
+
+  const result = await repository.findWithAncestors(
+    releaseId,
+    psgcCode,
+    release.release_seq,
+  );
+
+  if (!result) {
+    throw new ApiError(
+      404,
+      "LOCATION_NOT_FOUND",
+      "The PSGC code does not exist in the selected release.",
+    );
+  }
+
+  return success(
+    context,
+    {
+      ...result.location,
+      ancestors: result.ancestors,
+    },
+    {
+      release_id: releaseId,
+      publication_date: release.publication_date,
+    },
+  );
 });
 
 export default locations;

@@ -11,6 +11,26 @@ type CountResult = {
   count: number;
 };
 
+export type LocationRecord = SourceRecord & {
+  parent_psgc_code?: string | null;
+  has_children?: boolean;
+};
+
+type RawLocationRow = SourceRecord & {
+  parent_psgc_code?: string | null;
+  has_children?: number | boolean;
+};
+
+function mapLocationRow(row: RawLocationRow): LocationRecord {
+  const { has_children, ...rest } = row;
+  return {
+    ...rest,
+    ...(has_children !== undefined
+      ? { has_children: Boolean(has_children) }
+      : {}),
+  };
+}
+
 export class HierarchyRepository {
   constructor(private readonly db: D1Database) {}
 
@@ -218,13 +238,15 @@ export class HierarchyRepository {
   async listRegions(
     releaseId: string,
     releaseSeq?: number | null,
-  ): Promise<SourceRecord[]> {
+  ): Promise<LocationRecord[]> {
     if (typeof releaseSeq === "number" && releaseSeq > 0) {
       const result = await this.db
         .prepare(
           `SELECT
             ? AS release_id,
             s.psgc_code,
+            s.parent_psgc_code,
+            s.has_children,
             s.name,
             s.correspondence_code,
             s.geographic_level,
@@ -243,9 +265,9 @@ export class HierarchyRepository {
           ORDER BY s.psgc_code ASC`,
         )
         .bind(releaseId, releaseSeq, releaseSeq)
-        .all<SourceRecord>();
+        .all<RawLocationRow>();
 
-      return result.results;
+      return result.results.map(mapLocationRow);
     }
 
     const result = await this.db
@@ -277,22 +299,24 @@ export class HierarchyRepository {
         ORDER BY sr.psgc_code ASC`,
       )
       .bind(releaseId)
-      .all<SourceRecord>();
+      .all<RawLocationRow>();
 
-    return result.results;
+    return result.results.map(mapLocationRow);
   }
 
   async listChildren(
     releaseId: string,
     parentCode: string,
     releaseSeq?: number | null,
-  ): Promise<SourceRecord[]> {
+  ): Promise<LocationRecord[]> {
     if (typeof releaseSeq === "number" && releaseSeq > 0) {
       const result = await this.db
         .prepare(
           `SELECT
             ? AS release_id,
             s.psgc_code,
+            s.parent_psgc_code,
+            s.has_children,
             s.name,
             s.correspondence_code,
             s.geographic_level,
@@ -310,9 +334,9 @@ export class HierarchyRepository {
           ORDER BY s.psgc_code ASC`,
         )
         .bind(releaseId, parentCode, releaseSeq, releaseSeq)
-        .all<SourceRecord>();
+        .all<RawLocationRow>();
 
-      return result.results;
+      return result.results.map(mapLocationRow);
     }
 
     const result = await this.db
@@ -349,8 +373,128 @@ export class HierarchyRepository {
         ORDER BY sr.psgc_code ASC`,
       )
       .bind(releaseId, parentCode)
-      .all<SourceRecord>();
+      .all<RawLocationRow>();
 
-    return result.results;
+    return result.results.map(mapLocationRow);
+  }
+
+  async findWithAncestors(
+    releaseId: string,
+    psgcCode: string,
+    releaseSeq?: number | null,
+  ): Promise<{
+    location: LocationRecord;
+    ancestors: LocationRecord[];
+  } | null> {
+    if (typeof releaseSeq === "number" && releaseSeq > 0) {
+      const chain: LocationRecord[] = [];
+      const seen = new Set<string>();
+      let currentCode: string | null | undefined = psgcCode;
+
+      while (currentCode) {
+        if (seen.has(currentCode)) break;
+        seen.add(currentCode);
+
+        const row: RawLocationRow | null = await this.db
+          .prepare(
+            `SELECT
+              ? AS release_id,
+              s.psgc_code,
+              s.parent_psgc_code,
+              s.has_children,
+              s.name,
+              s.correspondence_code,
+              s.geographic_level,
+              s.old_names,
+              s.city_class,
+              s.income_classification,
+              s.urban_rural,
+              s.population,
+              s.population_annotation,
+              s.source_status_value
+            FROM location_spans AS s
+            WHERE s.psgc_code = ?
+              AND s.from_seq <= ?
+              AND s.to_seq >= ?`,
+          )
+          .bind(releaseId, currentCode, releaseSeq, releaseSeq)
+          .first<RawLocationRow>();
+
+        if (!row) {
+          if (chain.length === 0) return null;
+          break;
+        }
+
+        const mapped = mapLocationRow(row);
+        chain.push(mapped);
+        currentCode = mapped.parent_psgc_code ?? null;
+      }
+
+      const [location, ...parentChain] = chain;
+      return {
+        location,
+        ancestors: parentChain.reverse(),
+      };
+    }
+
+    // Fallback when location_spans is not populated (unit test mocks)
+    const chain: LocationRecord[] = [];
+    const seen = new Set<string>();
+    let currentCode: string | null | undefined = psgcCode;
+
+    while (currentCode) {
+      if (seen.has(currentCode)) break;
+      seen.add(currentCode);
+
+      const row: RawLocationRow | null = await this.db
+        .prepare(
+          `SELECT
+            sr.release_id,
+            sr.psgc_code,
+            sr.source_record_id,
+            sr.source_row_number,
+            h.parent_psgc_code,
+            v.name,
+            v.correspondence_code,
+            v.geographic_level,
+            v.old_names,
+            v.city_class,
+            v.income_classification,
+            v.urban_rural,
+            v.population,
+            v.population_annotation,
+            v.source_status_value
+          FROM source_records AS sr
+          INNER JOIN source_record_version_memberships AS vm
+            ON vm.release_id = sr.release_id
+            AND vm.psgc_code = sr.psgc_code
+          INNER JOIN source_record_versions AS v
+            ON v.version_id = vm.version_id
+            AND v.psgc_code = vm.psgc_code
+          LEFT JOIN record_hierarchy AS h
+            ON h.release_id = sr.release_id
+            AND h.child_psgc_code = sr.psgc_code
+            AND h.relationship_type = 'PARENT_OF'
+            AND h.review_status = 'APPROVED'
+          WHERE sr.release_id = ? AND sr.psgc_code = ?`,
+        )
+        .bind(releaseId, currentCode)
+        .first<RawLocationRow>();
+
+      if (!row) {
+        if (chain.length === 0) return null;
+        break;
+      }
+
+      const mapped = mapLocationRow(row);
+      chain.push(mapped);
+      currentCode = mapped.parent_psgc_code ?? null;
+    }
+
+    const [location, ...parentChain] = chain;
+    return {
+      location,
+      ancestors: parentChain.reverse(),
+    };
   }
 }

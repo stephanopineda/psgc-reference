@@ -112,7 +112,7 @@ Returns metadata for a single release along with validation finding counts group
 
 ---
 
-### 3.4 `GET /v1/locations` (and `GET /v1/releases/{releaseId}/locations`)
+### 3.4 `GET /v1/locations`
 
 Unified cascading location hierarchy lookup supporting both the latest PSA release and any versioned release.
 
@@ -135,6 +135,8 @@ Unified cascading location hierarchy lookup supporting both the latest PSA relea
       {
         "release_id": "2026-Q3",
         "psgc_code": "0100000000",
+        "parent_psgc_code": null,
+        "has_children": true,
         "name": "Region I (Ilocos Region)",
         "correspondence_code": "010000000",
         "geographic_level": "Reg",
@@ -155,12 +157,53 @@ Unified cascading location hierarchy lookup supporting both the latest PSA relea
     }
   }
   ```
+
+---
+
+### 3.5 `GET /v1/locations/{psgcCode}`
+
+Retrieves a single location by its 10-digit PSGC code along with its ordered root-to-parent `ancestors` chain (`[Region, Province/City, Municipality/SubMun]`), allowing applications to hydrate cascading dropdowns from a stored PSGC code in one request.
+
+- **Path Parameters:**
+  - `psgcCode` (required): 10-digit PSGC code (`^[0-9]{10}$`).
+- **Query Parameters:**
+  - `release_id` (optional): Release ID (defaults to the latest PSA release when omitted or empty).
+- **200 OK:**
+  ```json
+  {
+    "data": {
+      "release_id": "2026-Q3",
+      "psgc_code": "0990101001",
+      "parent_psgc_code": "0990101000",
+      "has_children": false,
+      "name": "Aguada",
+      "correspondence_code": "099701001",
+      "geographic_level": "Bgy",
+      "old_names": null,
+      "city_class": null,
+      "income_classification": null,
+      "urban_rural": "U",
+      "population": 4560,
+      "population_annotation": null,
+      "source_status_value": null,
+      "ancestors": [
+        { "psgc_code": "0900000000", "name": "Region IX (Zamboanga Peninsula)", "geographic_level": "Reg", ... },
+        { "psgc_code": "0990100000", "name": "City of Isabela (Not a Province)", "geographic_level": null, ... },
+        { "psgc_code": "0990101000", "name": "City of Isabela", "geographic_level": "City", ... }
+      ]
+    },
+    "meta": {
+      "release_id": "2026-Q3",
+      "publication_date": "2026-09-30"
+    }
+  }
+  ```
 - **Errors:**
-  - `400 INVALID_PARAMETER`: `parent_code` or `release_id` specified more than once, or path `releaseId` conflicts with query `release_id`.
-  - `400 INVALID_PSGC_CODE`: `parent_code` is not a 10-digit numeric string.
+  - `400 INVALID_PARAMETER`: `parent_code` or `release_id` specified more than once.
+  - `400 INVALID_PSGC_CODE`: `psgcCode` or `parent_code` is not a 10-digit numeric string.
   - `404 RELEASE_NOT_FOUND`: Requested `release_id` does not exist.
   - `404 NO_RELEASES_AVAILABLE`: No PSA releases exist in the database.
-  - `404 LOCATION_NOT_FOUND`: `parent_code` does not exist in the selected release.
+  - `404 LOCATION_NOT_FOUND`: `psgcCode` or `parent_code` does not exist in the selected release.
   - `409 HIERARCHY_NOT_PUBLISHED`: The release's hierarchy is not published (`PUBLISHED`).
   - `503 HIERARCHY_PUBLICATION_INTEGRITY_ERROR`: Live database integrity verification failed.
 

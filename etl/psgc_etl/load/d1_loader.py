@@ -258,18 +258,18 @@ def rebuild_location_spans(connection: sqlite3.Connection) -> int:
         ).fetchone()[0]
 
         status_filter = "APPROVED" if approved_count > 0 else "PROPOSED"
-        hier = dict(
-            connection.execute(
-                """
-                SELECT child_psgc_code, parent_psgc_code
-                FROM record_hierarchy
-                WHERE release_id = ?
-                  AND relationship_type = 'PARENT_OF'
-                  AND review_status = ?
-                """,
-                (rel_id, status_filter),
-            ).fetchall()
-        )
+        edges_rows = connection.execute(
+            """
+            SELECT child_psgc_code, parent_psgc_code
+            FROM record_hierarchy
+            WHERE release_id = ?
+              AND relationship_type = 'PARENT_OF'
+              AND review_status = ?
+            """,
+            (rel_id, status_filter),
+        ).fetchall()
+        hier = dict(edges_rows)
+        parents_with_children = {row[1] for row in edges_rows}
 
         records = connection.execute(
             """
@@ -297,7 +297,8 @@ def rebuild_location_spans(connection: sqlite3.Connection) -> int:
         for rec in records:
             code = rec[0]
             parent = hier.get(code)
-            payload = (parent, *rec[1:])
+            has_children = 1 if code in parents_with_children else 0
+            payload = (parent, *rec[1:], has_children)
             by_code.setdefault(code, []).append((seq, payload))
 
     spans = []
@@ -321,29 +322,58 @@ def rebuild_location_spans(connection: sqlite3.Connection) -> int:
                 (code, cur_payload[0], cur_from, cur_to, *cur_payload[1:])
             )
 
+    span_columns = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(location_spans)").fetchall()
+    }
     connection.execute("DELETE FROM location_spans")
-    connection.executemany(
-        """
-        INSERT INTO location_spans (
-            psgc_code,
-            parent_psgc_code,
-            from_seq,
-            to_seq,
-            name,
-            correspondence_code,
-            geographic_level,
-            old_names,
-            city_class,
-            income_classification,
-            urban_rural,
-            population,
-            population_annotation,
-            source_status_value
+    if "has_children" in span_columns:
+        connection.executemany(
+            """
+            INSERT INTO location_spans (
+                psgc_code,
+                parent_psgc_code,
+                from_seq,
+                to_seq,
+                name,
+                correspondence_code,
+                geographic_level,
+                old_names,
+                city_class,
+                income_classification,
+                urban_rural,
+                population,
+                population_annotation,
+                source_status_value,
+                has_children
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            spans,
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        spans,
-    )
+    else:
+        connection.executemany(
+            """
+            INSERT INTO location_spans (
+                psgc_code,
+                parent_psgc_code,
+                from_seq,
+                to_seq,
+                name,
+                correspondence_code,
+                geographic_level,
+                old_names,
+                city_class,
+                income_classification,
+                urban_rural,
+                population,
+                population_annotation,
+                source_status_value
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [row[:-1] for row in spans],
+        )
     return len(spans)
 
 
