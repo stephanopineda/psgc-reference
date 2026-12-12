@@ -8,8 +8,8 @@ info:
     reference data published by the Philippine Statistics Authority.
 
 servers:
-  - url: https://api.example.com
-    description: Production URL placeholder
+  - url: https://api.psgc-ph.workers.dev
+    description: Public production API
 
 paths:
   /healthz:
